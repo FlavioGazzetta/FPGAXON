@@ -122,13 +122,14 @@ def brain_material():
     m = material("brain", (0.80, 0.55, 0.52), rough=0.55, subsurface=0.15)
     nt = m.node_tree
     b = nt.nodes.get("Principled BSDF")
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.inputs["Distance"].default_value = 4.0        # mm: sulcus scale
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.45
-    ramp.color_ramp.elements[0].color = (0.42, 0.22, 0.22, 1)
-    ramp.color_ramp.elements[1].position = 0.55
-    ramp.color_ramp.elements[1].color = (0.86, 0.62, 0.58, 1)
-    nt.links.new(geo.outputs["Pointiness"], ramp.inputs["Fac"])
+    ramp.color_ramp.elements[0].position = 0.25
+    ramp.color_ramp.elements[0].color = (0.30, 0.12, 0.12, 1)
+    ramp.color_ramp.elements[1].position = 0.85
+    ramp.color_ramp.elements[1].color = (0.88, 0.64, 0.60, 1)
+    nt.links.new(ao.outputs["AO"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], b.inputs["Base Color"])
     return m
 
@@ -249,10 +250,10 @@ def hemisphere(side, sub, coll, mat):
         p = v.co
         w = noise.noise_vector(p * 0.025 + off) * 6.0
         n1 = noise.noise((p + w) * 0.085 + off)
-        groove = 1.0 - smoothstep(0.0, 0.22, abs(n1))
+        groove = 1.0 - smoothstep(0.0, 0.16, abs(n1))
         dcs = p.y - central_sulcus_y(p.z)
         groove *= 1.0 - 0.85 * math.exp(-((dcs - 6.0) / 4.0) ** 2)   # clean precentral gyrus
-        disp = -3.2 * groove ** 2 + 0.5 * (1.0 - groove)
+        disp = -5.0 * groove ** 1.5 + 0.8 * (1.0 - groove)
         lat = (p.x - cx) * side
         dorsal = smoothstep(-10.0, 15.0, p.z)
         disp -= 5.5 * math.exp(-(dcs / 1.6) ** 2) * dorsal                      # central sulcus
@@ -661,7 +662,7 @@ def main():
         pyr=glow_material("pyramidal", (0.08, 0.12, 0.25), (0.35, 0.75, 1.0), k=60.0),
         inter=glow_material("interneuron", (0.25, 0.06, 0.08), (1.0, 0.35, 0.3), k=60.0),
         dendrite=material("dendrite", (0.4, 0.5, 0.7), rough=0.5, alpha=0.12),
-        skull=material("bone", (0.92, 0.88, 0.78), rough=0.6, alpha=0.28),
+        skull=material("bone", (0.92, 0.88, 0.78), rough=0.6, alpha=0.12),
     )
 
     c_brain = collection("Brain")
@@ -708,7 +709,7 @@ def main():
         look_at(o, target, up)
         return o
 
-    cam_over = camera("CAM_overview", Vector((-300, 230, 230)), Vector((0, -8, 0)), lens=50)
+    cam_over = camera("CAM_overview", Vector((-330, 170, 120)), Vector((0, -10, 0)), lens=50, up=Vector((0, 0, 1)))
     cam_impl = camera("CAM_implant", P + n * 40 - t1 * 32 - t2 * 32, P + n * 6.5, lens=60, up=n)
     cam_arr = camera("CAM_array", P - n * 0.4 - t1 * 4.5 - t2 * 5.5, P - n * 1.1, lens=40,
                      clip=(0.01, 500), up=n)
@@ -718,11 +719,12 @@ def main():
                     ("lead to array", M @ Vector((11.0, 0.0, 0.5)))], cam_impl)
 
     sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
-    sun.data.energy = 3.5
-    sun.rotation_euler = (math.radians(35), math.radians(-25), math.radians(20))
+    sun.data.energy = 4.5
+    sun.data.angle = math.radians(3)                  # crisp shadows in the sulci
+    sun.rotation_euler = (math.radians(62), math.radians(-10), math.radians(-150))
     link(sun, c_cam)
     fill = bpy.data.objects.new("fill", bpy.data.lights.new("fill", "SUN"))
-    fill.data.energy = 1.0
+    fill.data.energy = 0.5
     fill.rotation_euler = (math.radians(-60), math.radians(40), 0)
     link(fill, c_cam)
     world = bpy.data.worlds.new("world")
@@ -732,7 +734,7 @@ def main():
     bg = world.node_tree.nodes.get("Background")
     if bg:
         bg.inputs[0].default_value = (0.03, 0.035, 0.045, 1)
-        bg.inputs[1].default_value = 1.0
+        bg.inputs[1].default_value = 0.6
 
     # --- animation from the simulation ---
     fps = 24
@@ -775,6 +777,20 @@ def main():
     sc.view_settings.view_transform = "AgX" if "AgX" in [i.identifier for i in
                                                           sc.view_settings.bl_rna.properties["view_transform"].enum_items] else "Filmic"
 
+    for scr in bpy.data.screens:
+        for area in scr.areas:
+            for sp in area.spaces:
+                if sp.type == "VIEW_3D":
+                    sh = sp.shading
+                    sh.type = "SOLID"
+                    sh.light = "STUDIO"
+                    sh.show_cavity = True
+                    sh.cavity_type = "BOTH"
+                    sh.curvature_ridge_factor = 1.0
+                    sh.curvature_valley_factor = 2.0
+                    sh.show_shadows = True
+                    sh.color_type = "MATERIAL"
+                    sp.clip_start, sp.clip_end = 0.01, 5000.0
     blend_path = os.path.join(os.path.abspath(args.out), "fpgaxon_scene.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     print(f"[save] {blend_path}")

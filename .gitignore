@@ -4,3 +4,4 @@ __pycache__/
 *.vcd
 *.blend1
 syn/build/
+blender/assets/brain.*
