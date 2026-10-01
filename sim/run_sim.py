@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""End-to-end software model: task -> motor cortex -> electrodes -> AFE ->
+chip (bit-exact) -> uplink -> decoder.
+
+Outputs (in --out, default ../out):
+  samples.hex         ADC codes for the RTL testbench (first --rtl-seconds)
+  dataset.npz         codes, ground truth, reference events
+  summary.json        configs, detection statistics, bandwidth, decoding R^2
+  blender_data.json   geometry + activity for blender/build_scene.py
+  plots/*.png
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fpgaxon_sim import afe, dsp_ref, evaluate, network, task as task_mod  # noqa: E402
+from fpgaxon_sim import extracellular  # noqa: E402
+from fpgaxon_sim.config import ChipConfig, SimConfig, to_dict  # noqa: E402
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--duration", type=float, default=60.0)
+    ap.add_argument("--rtl-seconds", type=float, default=1.5)
+    ap.add_argument("--anim-seconds", type=float, default=2.0)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "out"))
+    ap.add_argument("--no-plots", action="store_true")
+    args = ap.parse_args()
+
+    sim = SimConfig(duration_s=args.duration, seed=args.seed)
+    chip = ChipConfig(n_ch=sim.rows * sim.cols)
+    out = os.path.abspath(args.out)
+    os.makedirs(out, exist_ok=True)
+    rng = np.random.default_rng(sim.seed)
+    T0 = time.time()
+
+    def log(msg):
+        print(f"[{time.time() - T0:6.1f}s] {msg}", flush=True)
+
+    tk = task_mod.center_out(sim.duration_s, sim.dt_ms * 1e-3, rng)
+    pop = network.build_population(sim, rng)
+    log(f"population: {len(pop['pos'])} neurons ({pop['exc'].sum()} exc) around {len(pop['sites'])} sites")
+    st, sn, beta = network.simulate(pop, tk, sim, rng)
+    log(f"network: {len(st)} spikes, mean rate {len(st) / len(pop['pos']) / sim.duration_s:.1f} Hz")
+
+    ext = extracellular.synthesize(pop, st, sn, beta, tk, sim, chip.fs, rng)
+    codes, clipped = afe.digitize(ext["total_uv"], sim)
+    log(f"AFE: {codes.shape[0]} ch x {codes.shape[1]} samples, clipped {clipped * 100:.3f}%")
+
+    events, lfp, dbg = dsp_ref.run(codes, chip)
+    log(f"chip model: {len(events)} spike events, {len(lfp)} LFP frames")
+
+    n_rtl = int(args.rtl_seconds * chip.fs)
+    afe.write_hex(codes[:, :n_rtl], os.path.join(out, "samples.hex"))
+    log(f"wrote samples.hex ({n_rtl} frames) for the RTL testbench")
+
+    stats = evaluate.detection_stats(events, ext, dbg["thr"], chip, sim, codes.shape[1])
+    dec = evaluate.decode_velocity(events, lfp, tk, chip)
+
+    raw_bps = chip.n_ch * chip.fs * sim.adc_bits
+    up_bytes = len(events) * 8 + len(lfp) * (4 + 2 * chip.n_ch)
+    up_bps = up_bytes * 8 / sim.duration_s
+    spk_bps = len(events) * 8 * 8 / sim.duration_s
+    summary = dict(
+        config=to_dict(sim, chip),
+        n_neurons=int(len(pop["pos"])), n_spikes=int(len(st)),
+        n_events=int(len(events)), n_lfp_frames=len(lfp),
+        detection=stats,
+        mean_sensitivity=float(np.nanmean([r["sensitivity"] for r in stats])),
+        mean_fp_hz=float(np.mean([r["fp_hz"] for r in stats])),
+        bandwidth=dict(raw_bps=raw_bps, uplink_bps=up_bps, spike_only_bps=spk_bps,
+                       reduction=raw_bps / up_bps),
+        decoding={k: {kk: vv for kk, vv in v.items() if kk != "pred"}
+                  for k, v in dec.items() if isinstance(v, dict)},
+    )
+    with open(os.path.join(out, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=1)
+    np.savez_compressed(os.path.join(out, "dataset.npz"), codes=codes, events=events,
+                        spk_samp=ext["spk_samp"], spk_nid=ext["spk_nid"], amp=ext["amp"],
+                        pos=pop["pos"], exc=pop["exc"], sites=pop["sites"], vel=tk["vel"])
+
+    export_blender(os.path.join(out, "blender_data.json"), pop, st, sn, events, tk, sim, chip,
+                   ext["amp"], args.anim_seconds)
+
+    print()
+    print("ch  thr[uV]  units  sens   FP[Hz]  events[Hz]")
+    for r in stats:
+        print(f"{r['ch']:2d}  {r['thr_uv']:6.1f}  {r['n_det_units']:5d}  {r['sensitivity']:.2f}  "
+              f"{r['fp_hz']:6.2f}  {r['event_hz']:7.1f}")
+    print(f"\nmean sensitivity {summary['mean_sensitivity']:.3f}   mean FP {summary['mean_fp_hz']:.2f} Hz/ch")
+    print(f"bandwidth: raw {raw_bps / 1e6:.2f} Mbit/s -> uplink {up_bps / 1e3:.1f} kbit/s "
+          f"(x{raw_bps / up_bps:.0f} reduction; spikes alone {spk_bps / 1e3:.1f} kbit/s)")
+    for k in ("spikes", "spikes+lfp"):
+        print(f"decode velocity from {k:11s}: R2 vx={dec[k]['r2_vx']:.2f} vy={dec[k]['r2_vy']:.2f}")
+
+    if not args.no_plots:
+        import plots
+        plots.make_all(out, codes, dbg, events, ext, tk, dec, chip, sim)
+        log("plots written to out/plots/")
+
+
+def export_blender(path, pop, st, sn, events, tk, sim, chip, amp, anim_s):
+    m = st < anim_s
+    e = events[events[:, 0] < anim_s * chip.fs]
+    dt = tk["t"][1] - tk["t"][0]
+    step = int(round(1 / 60 / dt))
+    data = dict(
+        units="micrometres, array frame: x/y on cortical surface, z = depth below pia",
+        array=dict(rows=sim.rows, cols=sim.cols, pitch_um=sim.pitch_um,
+                   shank_len_um=sim.shank_len_um, tip_depth_um=sim.tip_depth_um),
+        sites=pop["sites"].round(1).tolist(),
+        neurons=[dict(p=pop["pos"][i].round(1).tolist(), exc=bool(pop["exc"][i]),
+                      home=int(pop["home"][i]), amp_uv=float(amp[pop["home"][i], i].round(1)))
+                 for i in range(len(pop["pos"]))],
+        anim_seconds=anim_s,
+        spikes=dict(t=st[m].round(5).tolist(), n=sn[m].astype(int).tolist()),
+        chip_events=dict(t=(e[:, 0] / chip.fs).round(5).tolist(), ch=e[:, 1].astype(int).tolist(),
+                         peak=e[:, 2].astype(int).tolist()),
+        hand=dict(fps=60, vel=tk["vel"][::step][: int(anim_s * 60)].round(4).tolist()),
+    )
+    with open(path, "w") as f:
+        json.dump(data, f)
+
+
+if __name__ == "__main__":
+    main()

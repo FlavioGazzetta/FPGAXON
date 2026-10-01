@@ -1,0 +1,106 @@
+"""Scoring what the chip picked up against the simulated ground truth."""
+import numpy as np
+from scipy import signal
+
+
+def detection_stats(events, ext, thr_codes, chip, sim, n_frames):
+    """Per-channel sensitivity for 'detectable' units and false-positive rate.
+
+    A unit is detectable on a channel if its trough amplitude exceeds 1.2x
+    that channel's operating threshold. A detection matches a spike when the
+    trough lies within [-0.25 ms, +1 ms] of the reported crossing time."""
+    n_ch = chip.n_ch
+    amp = ext["amp"]
+    s_t, s_n = ext["spk_samp"], ext["spk_nid"]
+    inside = s_t < n_frames
+    s_t, s_n = s_t[inside], s_n[inside]
+    lo, hi = -int(0.25e-3 * chip.fs), int(1e-3 * chip.fs)
+    rows = []
+    armed = chip.warmup
+    for ch in range(n_ch):
+        thr_uv = float(np.median(thr_codes[ch, armed:n_frames])) * sim.lsb_uv
+        e_ts = np.sort(events[events[:, 1] == ch, 0])
+        det_units = np.nonzero(amp[ch] > 1.2 * thr_uv)[0]
+        any_units = np.nonzero(amp[ch] > 0.5 * thr_uv)[0]
+
+        def matched(spk_times):
+            if len(e_ts) == 0 or len(spk_times) == 0:
+                return np.zeros(len(spk_times), bool)
+            j = np.searchsorted(e_ts, spk_times - hi)
+            j = np.clip(j, 0, len(e_ts) - 1)
+            d = spk_times - e_ts[j]
+            return (d >= lo) & (d <= hi)
+
+        gt = s_t[np.isin(s_n, det_units) & (s_t > armed)]
+        sens = float(matched(gt).mean()) if len(gt) else np.nan
+        # false positives: events with no spike of any nearby unit
+        near = np.sort(s_t[np.isin(s_n, any_units)])
+        if len(e_ts):
+            j = np.clip(np.searchsorted(near, e_ts + lo), 0, max(len(near) - 1, 0))
+            ok = np.zeros(len(e_ts), bool)
+            if len(near):
+                for jj in (j, np.clip(j + 1, 0, len(near) - 1)):
+                    d = near[jj] - e_ts
+                    ok |= (d >= lo) & (d <= hi)
+            fp_rate = float((~ok).sum()) / ((n_frames - armed) / chip.fs)
+        else:
+            fp_rate = 0.0
+        ev_rate = len(e_ts) / ((n_frames - armed) / chip.fs)
+        rows.append(dict(ch=ch, thr_uv=thr_uv, n_det_units=len(det_units),
+                         sensitivity=sens, fp_hz=fp_rate, event_hz=ev_rate))
+    return rows
+
+
+def _bin_counts(events, n_ch, fs, bin_s, n_bins):
+    B = np.zeros((n_bins, n_ch))
+    if len(events):
+        b = (events[:, 0] / fs / bin_s).astype(int)
+        ok = b < n_bins
+        np.add.at(B, (b[ok], events[ok, 1]), 1)
+    return B
+
+
+def _beta_power(lfp_frames, n_ch, lfp_fs, bin_s, n_bins):
+    seqs = sorted(lfp_frames)
+    L = np.stack([lfp_frames[s] for s in seqs], 1).astype(float)
+    sos = signal.butter(3, [15, 25], "bandpass", fs=lfp_fs, output="sos")
+    p = signal.sosfiltfilt(sos, L, axis=1) ** 2
+    k = int(bin_s * lfp_fs)
+    nb = min(n_bins, p.shape[1] // k)
+    out = np.zeros((n_bins, n_ch))
+    out[:nb] = p[:, : nb * k].reshape(n_ch, nb, k).mean(2).T
+    return np.log(out + 1.0)
+
+
+def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_frac=0.7, lam=100.0):
+    dur = task["t"][-1]
+    n_bins = int(dur / bin_s)
+    dt = task["t"][1] - task["t"][0]
+    idx = (np.arange(n_bins) * bin_s / dt + bin_s / dt / 2).astype(int)
+    Y = task["vel"][idx]
+    spikes = _bin_counts(events, chip.n_ch, chip.fs, bin_s, n_bins)
+    beta = _beta_power(lfp_frames, chip.n_ch, chip.lfp_fs, bin_s, n_bins)
+
+    def lagged(F):
+        cols = [np.roll(F, l, 0) for l in range(lags)]
+        X = np.concatenate(cols, 1)
+        X[:lags] = 0
+        return X
+
+    results = {}
+    start = int(chip.warmup / chip.fs / bin_s) + lags
+    n_tr = start + int((n_bins - start) * train_frac)
+    for name, F in (("spikes", spikes), ("spikes+lfp", np.concatenate([spikes, beta], 1))):
+        X = lagged(F)
+        mu, sd = X[start:n_tr].mean(0), X[start:n_tr].std(0) + 1e-9
+        Xn = np.concatenate([(X - mu) / sd, np.ones((n_bins, 1))], 1)
+        A = Xn[start:n_tr]
+        Wt = np.linalg.solve(A.T @ A + lam * np.eye(A.shape[1]), A.T @ Y[start:n_tr])
+        pred = Xn @ Wt
+        te = slice(n_tr, n_bins)
+        r2 = 1 - ((Y[te] - pred[te]) ** 2).sum(0) / ((Y[te] - Y[te].mean(0)) ** 2).sum(0)
+        results[name] = dict(r2_vx=float(r2[0]), r2_vy=float(r2[1]), pred=pred)
+    results["Y"] = Y
+    results["t"] = np.arange(n_bins) * bin_s
+    results["test_start_s"] = n_tr * bin_s
+    return results

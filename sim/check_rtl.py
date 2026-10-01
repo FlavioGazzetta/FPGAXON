@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Compare the RTL uplink stream (tb/tb_core.v) with the bit-exact model.
+
+Usage: check_rtl.py [--samples out/samples.hex] [--rtl out/rtl_out.hex]
+Exit status 0 only if spike events and LFP frames match exactly.
+"""
+import argparse
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fpgaxon_sim import dsp_ref, packets  # noqa: E402
+from fpgaxon_sim.config import ChipConfig  # noqa: E402
+
+
+def main():
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--samples", default=os.path.join(root, "out", "samples.hex"))
+    ap.add_argument("--rtl", default=os.path.join(root, "out", "rtl_out.hex"))
+    args = ap.parse_args()
+    chip = ChipConfig()
+
+    with open(args.samples) as f:
+        u = np.array([int(line, 16) for line in f if line.strip()], np.uint16)
+    n_frames = len(u) // chip.n_ch
+    codes = u[: n_frames * chip.n_ch].view(np.int16).reshape(n_frames, chip.n_ch).T
+
+    ref_ev, ref_lfp, _ = dsp_ref.run(codes, chip)
+    with open(args.rtl) as f:
+        data = bytes(int(line, 16) for line in f if line.strip())
+    rtl_ev, rtl_lfp, bad = packets.parse(data, chip.n_ch)
+
+    ok = True
+    print(f"frames: {n_frames}   uplink bytes: {len(data)}   unparsed bytes: {bad}")
+    print(f"spike events: ref {len(ref_ev)}  rtl {len(rtl_ev)}")
+    if len(ref_ev) != len(rtl_ev) or not np.array_equal(ref_ev, rtl_ev):
+        ok = False
+        r = {tuple(x) for x in ref_ev.tolist()}
+        t = {tuple(x) for x in rtl_ev.tolist()}
+        print("  MISMATCH: only in ref:", sorted(r - t)[:10], " only in rtl:", sorted(t - r)[:10])
+    print(f"LFP frames:   ref {len(ref_lfp)}  rtl {len(rtl_lfp)}")
+    if set(ref_lfp) != set(rtl_lfp):
+        ok = False
+        print("  MISMATCH in LFP sequence numbers")
+    else:
+        diff = [s for s in ref_lfp if not np.array_equal(ref_lfp[s], rtl_lfp[s])]
+        if diff:
+            ok = False
+            s = diff[0]
+            print(f"  MISMATCH in {len(diff)} LFP frames, first seq {s}: ref {ref_lfp[s]} rtl {rtl_lfp[s]}")
+    if bad:
+        ok = False
+    print("RESULT:", "PASS - RTL is bit-exact with the Python chip model" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
