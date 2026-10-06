@@ -1,11 +1,10 @@
-# iCEBreaker v1.0 (iCE40UP5K-SG48). Verify against your board's schematic.
-set_io -nowarn CLK      35
-set_io -nowarn BTN_N    10
-set_io -nowarn TX        9
-set_io -nowarn LEDR_N   11
-set_io -nowarn LEDG_N   37
-# SPI AFE on PMOD 1A (P1A1..P1A4)
-set_io -nowarn AFE_CS_N  4
-set_io -nowarn AFE_SCLK  2
-set_io -nowarn AFE_MOSI 47
-set_io -nowarn AFE_MISO 45
+# iCEBreaker v1.0 (iCE40UP5K-SG48), check against your board's schematic
+set_io -nowarn clk 35
+set_io -nowarn btn_n 10
+set_io -nowarn uart_txd 9
+set_io -nowarn led_r_n 11
+set_io -nowarn led_g_n 37
+set_io -nowarn afe_cs_n 4
+set_io -nowarn afe_sclk 2
+set_io -nowarn afe_mosi 47
+set_io -nowarn afe_miso 45

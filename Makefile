@@ -1,49 +1,54 @@
-# FPGAXON - brain-chip interface prototype
-#
-#   make sim       software brain model + bit-exact chip model (writes out/)
-#   make rtl       run the RTL testbench on out/samples.hex
-#   make check     compare RTL output with the Python chip model
-#   make test      sim + rtl + check + SPI AFE testbench
-#   make synth     synthesize, place & route for iCE40 UP5K (iCEBreaker)
-#   make blender   build the 3D implant scene and render stills
-#   make all       everything
+PY        ?= python3
+BLENDER   ?= blender
+VERILATOR ?= verilator
+OUT       := out
+BUILD     := syn/build
 
-PY      ?= python3
-BLENDER ?= blender
-OUT     := out
-RTL     := rtl/spike_dsp.v rtl/sync_fifo.v rtl/packetizer.v rtl/fpgaxon_core.v
-TOP_RTL := $(RTL) rtl/afe_spi_master.v rtl/uart_tx.v rtl/fpgaxon_top.v
-BUILD   := syn/build
+CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/top/fpgaxon_core.sv
+TOP_RTL   := $(CORE_RTL) rtl/afe/afe_spi_master.sv rtl/link/uart_tx.sv rtl/top/fpgaxon_top.sv
 
-.PHONY: all sim rtl check test spi synth blender clean
+VFLAGS    := -sv --timing --timescale 1ns/1ps --assert -Wno-fatal -Wno-MULTITOP
 
-all: test synth blender
+define vbuild
+	@mkdir -p $(OUT)
+	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
+endef
+
+.PHONY: all lint sim rtl check test spi uart synth blender clean
+
+all: lint test synth blender
+
+lint:
+	$(VERILATOR) --lint-only $(VFLAGS) --top-module fpgaxon_top $(TOP_RTL)
+	@echo "lint clean"
 
 sim: $(OUT)/samples.hex
 $(OUT)/samples.hex: $(wildcard sim/*.py sim/fpgaxon_sim/*.py)
 	$(PY) sim/run_sim.py --out $(OUT)
 
-$(OUT)/tb_core.vvp: $(RTL) tb/tb_core.v
-	@mkdir -p $(OUT)
-	iverilog -g2005 -Wall -Wno-timescale -o $@ tb/tb_core.v $(RTL)
+$(OUT)/obj_tb_core/tb_core: $(CORE_RTL) tb/tb_core.sv
+	$(call vbuild,tb_core,tb/tb_core.sv $(CORE_RTL))
 
-rtl: $(OUT)/tb_core.vvp $(OUT)/samples.hex
-	vvp -n $(OUT)/tb_core.vvp +samples=$(OUT)/samples.hex +out=$(OUT)/rtl_out.hex $(VVPFLAGS)
+rtl: $(OUT)/obj_tb_core/tb_core $(OUT)/samples.hex
+	$(OUT)/obj_tb_core/tb_core +samples=$(OUT)/samples.hex +out=$(OUT)/rtl_out.hex $(PLUSARGS)
 
 check: rtl
 	$(PY) sim/check_rtl.py --samples $(OUT)/samples.hex --rtl $(OUT)/rtl_out.hex
 
 spi:
-	@mkdir -p $(OUT)
-	iverilog -g2005 -Wall -Wno-timescale -o $(OUT)/tb_afe_spi.vvp tb/tb_afe_spi.v rtl/afe_spi_master.v
-	vvp -n $(OUT)/tb_afe_spi.vvp
+	$(call vbuild,tb_afe_spi,tb/tb_afe_spi.sv rtl/afe/afe_spi_master.sv)
+	$(OUT)/obj_tb_afe_spi/tb_afe_spi
 
-test: check spi
+uart:
+	$(call vbuild,tb_uart_tx,tb/tb_uart_tx.sv rtl/link/uart_tx.sv)
+	$(OUT)/obj_tb_uart_tx/tb_uart_tx
+
+test: check spi uart
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)
 	@mkdir -p $(BUILD)
-	yosys -q -l $(BUILD)/yosys.log -p "synth_ice40 -top fpgaxon_top -json $@" $(TOP_RTL)
+	yosys -q -l $(BUILD)/yosys.log -p "read_verilog -sv $(TOP_RTL); synth_ice40 -top fpgaxon_top -json $@"
 	@grep -A30 "Printing statistics" $(BUILD)/yosys.log | grep -E "SB_|cells" || true
 $(BUILD)/fpgaxon.asc: $(BUILD)/fpgaxon.json syn/icebreaker.pcf
 	nextpnr-ice40 --up5k --package sg48 --freq 12 --json $< --pcf syn/icebreaker.pcf \

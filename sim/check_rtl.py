@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the RTL uplink stream (tb/tb_core.v) with the bit-exact model.
+"""Compare the RTL uplink stream (tb/tb_core.sv) with the bit-exact model.
 
 Usage: check_rtl.py [--samples out/samples.hex] [--rtl out/rtl_out.hex]
 Exit status 0 only if spike events and LFP frames match exactly.

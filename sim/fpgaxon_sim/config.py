@@ -1,7 +1,7 @@
 """Central configuration for the FPGAXON simulation.
 
-`ChipConfig` mirrors the Verilog parameters in rtl/spike_dsp.v and
-rtl/fpgaxon_core.v. If you change one, change the other (check_rtl.py will
+`ChipConfig` mirrors the Verilog parameters in rtl/dsp/spike_dsp.sv and
+rtl/top/fpgaxon_core.sv. If you change one, change the other (check_rtl.py will
 catch a mismatch because the bit-exact comparison fails).
 """
 from dataclasses import dataclass, asdict

@@ -1,8 +1,8 @@
-"""Bit-exact golden model of rtl/spike_dsp.v (+ packet framing in packets.py).
+"""Bit-exact golden model of rtl/dsp/spike_dsp.sv (+ packet framing in packets.py).
 
 Every operation here is integer arithmetic with the same widths, shifts
 (Python >> on ints == Verilog >>> on signed), saturation and ordering as
-the RTL. tb/tb_core.v output must match this model byte-for-byte after
+the RTL. tb/tb_core.sv output must match this model byte-for-byte after
 packet parsing (see check_rtl.py).
 
 Per channel, per sample x (int16):

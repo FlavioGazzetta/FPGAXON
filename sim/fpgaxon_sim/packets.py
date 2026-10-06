@@ -1,4 +1,4 @@
-"""Uplink packet format produced by rtl/packetizer.v (big-endian fields).
+"""Uplink packet format produced by rtl/link/packetizer.sv (big-endian fields).
 
 SPIKE (8 bytes):  A5 | 1c | ts[31:24] ts[23:16] ts[15:8] ts[7:0] | pk_hi pk_lo
                   c = channel (4 bits), ts = frame index of threshold crossing,

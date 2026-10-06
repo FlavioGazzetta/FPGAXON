@@ -11,11 +11,11 @@
             └──────────────────────────────────────────────────────────┘
 ```
 
-`fpgaxon_core` (DSP, FIFO, LFP buffer, packetizer) is plain Verilog-2005 with no vendor primitives. Only `fpgaxon_top.v` and the pin file are board specific. Every state array is a synchronous-read RAM, which maps to block RAM on the FPGA and to SRAM macros on an ASIC.
+`fpgaxon_core` (DSP, FIFO, LFP buffer, packetizer) is synthesizable SystemVerilog with no vendor primitives. Only `fpgaxon_top.sv` and the pin file are board specific. Every state array is a synchronous-read RAM, which maps to block RAM on the FPGA and to SRAM macros on an ASIC.
 
 ## Recording core
 
-### Datapath (`rtl/spike_dsp.v`)
+### Datapath (`rtl/dsp/spike_dsp.sv`)
 
 One shared datapath serves all channels. Per-channel state (153 bits) is held in a 16-entry RAM. Each sample takes 5 clock cycles: accept, read state, three compute stages, with write-back in the last stage. 16 channels at 20 kS/s need 1.6 M cycles/s, about 13% of a 12 MHz clock.
 
@@ -39,7 +39,7 @@ Each spike event carries the frame index of the threshold crossing, the channel,
 - **Event FIFO:** 64 x 52 bits. Events are dropped when it is full and counted in `ev_overflows`.
 - **LFP buffer:** 2 banks x 16 words. The DSP writes one bank while the packetizer reads the other. A frame that is overwritten before it is sent is counted in `lfp_overruns`.
 
-### Uplink packets (`rtl/packetizer.v`, parser in `sim/fpgaxon_sim/packets.py`)
+### Uplink packets (`rtl/link/packetizer.sv`, parser in `sim/fpgaxon_sim/packets.py`)
 
 Fields are big-endian.
 
@@ -64,7 +64,7 @@ LFP frames take priority because they are periodic and only double-buffered.
 
 LFP dominates the uplink. Sending LFP at 500 Hz, or with 12-bit samples, would roughly halve it if the radio budget is tight.
 
-## Front-end interface (`rtl/afe_spi_master.v`)
+## Front-end interface (`rtl/afe/afe_spi_master.sv`)
 
 Generic pipelined SPI front end: each 16-bit transaction sends `CONVERT(ch)` and returns the result of the previous conversion. SCLK is clk/2, and one transaction is 35 clock cycles, so a 16-channel scan takes 560 of the 600 clock cycles available per frame at 12 MHz. The command format needs adapting to whichever front-end chip is used.
 
@@ -84,9 +84,11 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 ## Verification
 
 1. `sim/run_sim.py` generates neural data and runs the bit-exact Python model of the chip (`dsp_ref.py`).
-2. `tb/tb_core.v` replays the same ADC samples through the RTL and records the byte stream.
-3. `sim/check_rtl.py` parses both outputs and requires spike events and LFP frames to match exactly. It passes, including with random backpressure on the output (`make check VVPFLAGS=+stall`).
-4. `tb/tb_afe_spi.v` checks channel tagging and ordering of the SPI front-end master against a behavioural front-end model.
+2. `tb/tb_core.sv` replays the same ADC samples through the RTL and records the byte stream.
+3. `sim/check_rtl.py` parses both outputs and requires spike events and LFP frames to match exactly. It passes, including with random backpressure on the output (`make check PLUSARGS=+stall`).
+4. `tb/tb_afe_spi.sv` checks channel tagging and ordering of the SPI front-end master against a behavioural front-end model, and `tb/tb_uart_tx.sv` decodes the UART line back into bytes.
+
+All testbenches run on Verilator (`--binary --timing`), and `make lint` lints the full design.
 
 Detection quality is scored against ground truth: every simulated spike's time, neuron and amplitude on each channel is known.
 

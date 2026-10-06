@@ -2,7 +2,7 @@
 
 An open brain-computer interface implant, designed end to end: a model of the motor cortex, the neural recording chip that listens to it, and the physical implant that holds it.
 
-The recording core is written in Verilog and runs on a small, low-power FPGA (Lattice iCE40 UP5K). It is kept free of vendor-specific blocks so it can later move to a custom chip (SoC/ASIC).
+The recording core is written in SystemVerilog and runs on a small, low-power FPGA (Lattice iCE40 UP5K). It is kept free of vendor-specific blocks so it can later move to a custom chip (SoC/ASIC).
 
 ![Implant on the left motor cortex](docs/images/overview.jpg)
 
@@ -53,14 +53,15 @@ The implant is a 23 mm titanium can seated in the skull, holding a Li-ion cell, 
 
 ## Running it
 
-Requirements: Python 3 with numpy, scipy and matplotlib; [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) (Icarus Verilog, Yosys, nextpnr-ice40, icepack); Blender (tested with 5.3).
+Requirements: Python 3 with numpy, scipy and matplotlib; [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) (Verilator 5, Yosys, nextpnr-ice40, icepack); Blender (tested with 5.3).
 
 ```bash
 pip install -r sim/requirements.txt
 
 make sim       # brain model + bit-exact chip model -> out/ (about 35 s)
 make check     # RTL testbench on the simulated data, compared with the Python model
-make spi       # testbench for the SPI front-end interface
+make lint      # Verilator lint of the whole design
+make spi uart  # testbenches for the SPI front-end and UART
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
 make blender   # build the 3D scene and render stills -> out/renders/
 ```
@@ -72,7 +73,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 | Path | Contents |
 |---|---|
 | [sim/](sim) | brain model, electrode/ADC model, bit-exact chip model, evaluation, decoder |
-| [rtl/](rtl) | Verilog: `spike_dsp`, `packetizer`, `sync_fifo`, `fpgaxon_core` (portable), `afe_spi_master`, `uart_tx`, `fpgaxon_top` (board) |
+| [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (spike_dsp), `link/` (packetizer, uart_tx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
 | [tb/](tb) | testbenches |
 | [syn/](syn) | iCE40 pin constraints |
 | [blender/](blender) | scene builder |

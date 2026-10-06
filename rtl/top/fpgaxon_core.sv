@@ -1,0 +1,124 @@
+module fpgaxon_core #(
+  parameter int N_CH = 16,
+  parameter int CH_W = 4,
+  parameter int K_HP = 4,
+  parameter int K_LP = 6,
+  parameter int K_N = 10,
+  parameter int WIN = 20,
+  parameter int WARMUP = 4096,
+  parameter int LFP_DEC = 20,
+  parameter int FIFO_DEPTH = 64
+)(
+
+  input logic clk,
+  input logic rst_n,
+  input logic [7:0] thr_mult,
+
+  input logic s_valid,
+  output logic s_ready,
+  input logic [CH_W-1:0] s_chan,
+  input logic [15:0] s_data,
+
+  output logic m_valid,
+  output logic [7:0] m_data,
+  input logic m_ready,
+
+  output logic [31:0] frame,
+  output logic [15:0] ev_overflows,
+  output logic [15:0] lfp_overruns,
+  output logic spike_strobe // one clock per detected spike
+
+);
+
+  logic ev_valid;
+  logic [31:0] ev_ts;
+  logic [CH_W-1:0] ev_chan;
+  logic [15:0] ev_peak;
+  logic lfp_we;
+  logic [CH_W:0] lfp_waddr;
+  logic [15:0] lfp_wdata;
+  logic lfp_done;
+  logic [15:0] lfp_seq;
+
+  logic fifo_empty;
+  logic fifo_full;
+  logic fifo_rd;
+  logic [51:0] fifo_dout;
+
+  logic [15:0] lfp_mem [2*N_CH]; // two banks -> the DSP fills one while the packetizer reads the other
+  logic [15:0] lfp_rdata;
+  logic [CH_W:0] lfp_raddr;
+
+  assign spike_strobe = ev_valid;
+
+  spike_dsp #(
+    .N_CH(N_CH),
+    .CH_W(CH_W),
+    .K_HP(K_HP),
+    .K_LP(K_LP),
+    .K_N(K_N),
+    .WIN(WIN),
+    .WARMUP(WARMUP),
+    .LFP_DEC(LFP_DEC)
+  ) dsp (
+    .clk(clk),
+    .rst_n(rst_n),
+    .thr_mult(thr_mult),
+    .s_valid(s_valid),
+    .s_ready(s_ready),
+    .s_chan(s_chan),
+    .s_data(s_data),
+    .ev_valid(ev_valid),
+    .ev_ts(ev_ts),
+    .ev_chan(ev_chan),
+    .ev_peak(ev_peak),
+    .lfp_we(lfp_we),
+    .lfp_waddr(lfp_waddr),
+    .lfp_wdata(lfp_wdata),
+    .lfp_done(lfp_done),
+    .lfp_seq_done(lfp_seq),
+    .frame(frame)
+  );
+
+  sync_fifo #(
+    .DATA_W(52),
+    .DEPTH(FIFO_DEPTH)
+  ) event_fifo (
+    .clk(clk),
+    .rst_n(rst_n),
+    .wr_en(ev_valid),
+    .din({ev_ts, 4'(ev_chan), ev_peak}),
+    .rd_en(fifo_rd),
+    .dout(fifo_dout),
+    .empty(fifo_empty),
+    .full(fifo_full),
+    .overflows(ev_overflows)
+  );
+
+  always_ff @(posedge clk) begin
+    if (lfp_we) begin
+      lfp_mem[lfp_waddr] <= lfp_wdata;
+    end
+    lfp_rdata <= lfp_mem[lfp_raddr];
+  end
+
+  packetizer #(
+    .N_CH(N_CH),
+    .CH_W(CH_W)
+  ) pkt (
+    .clk(clk),
+    .rst_n(rst_n),
+    .fifo_empty(fifo_empty),
+    .fifo_rd(fifo_rd),
+    .fifo_dout(fifo_dout),
+    .lfp_done(lfp_done),
+    .lfp_seq(lfp_seq),
+    .lfp_raddr(lfp_raddr),
+    .lfp_rdata(lfp_rdata),
+    .m_valid(m_valid),
+    .m_data(m_data),
+    .m_ready(m_ready),
+    .lfp_overruns(lfp_overruns)
+  );
+
+endmodule
