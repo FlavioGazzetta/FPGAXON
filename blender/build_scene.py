@@ -54,7 +54,30 @@ def parse_args():
     ap.add_argument("--slowmo", type=float, default=5.0)
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--render-anim", action="store_true", help="render array close-up animation")
+    ap.add_argument("--live", action="store_true",
+                    help="build into a fresh 'FPGAXON' scene of the running Blender (MCP) "
+                         "instead of resetting to factory settings; implies --no-render")
     return ap.parse_args(argv)
+
+
+def fresh_scene(name="FPGAXON"):
+    """Live mode: replace only our own scene, leave the user's other scenes alone."""
+    old = bpy.data.scenes.get(name)
+    if old is not None:
+        for c in list(old.collection.children_recursive):
+            for o in list(c.objects):
+                bpy.data.objects.remove(o, do_unlink=True)
+            bpy.data.collections.remove(c)
+        bpy.data.scenes.remove(old)
+    for blk in (bpy.data.meshes, bpy.data.curves, bpy.data.materials, bpy.data.cameras,
+                bpy.data.lights, bpy.data.images):
+        for d in list(blk):
+            if d.users == 0:
+                blk.remove(d)
+    sc = bpy.data.scenes.new(name)
+    if bpy.context.window is not None:
+        bpy.context.window.scene = sc
+    return sc
 
 
 def collection(name, parent=None):
@@ -248,18 +271,30 @@ def hemisphere(side, sub, coll, mat):
     off = Vector((17.3, -4.1, 9.7)) * (1 if side > 0 else 2)
     for v in bm.verts:
         p = v.co
-        w = noise.noise_vector(p * 0.025 + off) * 6.0
-        n1 = noise.noise((p + w) * 0.085 + off)
-        groove = 1.0 - smoothstep(0.0, 0.16, abs(n1))
+        # Gyri: zero-crossings of a domain-warped noise field give long meandering
+        # sulci (~10 mm gyral period); gyral crowns are rounded, sulci narrow and deep.
+        w = noise.noise_vector(p * 0.02 + off) * 9.0
+        a1 = abs(noise.noise((p + w) * 0.074 + off))
+        a2 = abs(noise.noise((p + w * 0.7) * 0.11 + off * 3.1))
+        seg = smoothstep(0.15, 0.35, noise.noise(p * 0.05 + off * 1.7))         # sulcal branches in segments
+        sulc1 = 1.0 - smoothstep(0.0, 0.05, a1)
+        sulc2 = (1.0 - smoothstep(0.0, 0.04, a2)) * seg * smoothstep(0.1, 0.3, a1)
+        crown = math.sqrt(smoothstep(0.0, 0.3, a1))
         dcs = p.y - central_sulcus_y(p.z)
-        groove *= 1.0 - 0.85 * math.exp(-((dcs - 6.0) / 4.0) ** 2)   # clean precentral gyrus
-        disp = -5.0 * groove ** 1.5 + 0.8 * (1.0 - groove)
-        lat = (p.x - cx) * side
         dorsal = smoothstep(-10.0, 15.0, p.z)
-        disp -= 5.5 * math.exp(-(dcs / 1.6) ** 2) * dorsal                      # central sulcus
+        # keep the pre- and postcentral gyri as clean parallel strips beside the central sulcus
+        clean = math.exp(-((dcs - 6.5) / 4.5) ** 2) + math.exp(-((dcs + 6.0) / 4.0) ** 2) * 0.8
+        clean = min(1.0, clean) * dorsal
+        sulc1 *= 1.0 - 0.95 * clean
+        sulc2 *= 1.0 - 0.9 * clean
+        disp = 2.0 * crown * (1.0 - 0.6 * clean) + 1.6 * clean - 6.0 * sulc1 - 3.5 * sulc2
+        disp -= 7.0 * math.exp(-(dcs / 1.1) ** 2) * dorsal                      # central sulcus
+        disp -= 4.5 * math.exp(-((dcs - 13.0) / 1.0) ** 2) * dorsal * smoothstep(20, 45, abs(p.x - cx * 0.0))  # precentral sulcus
+        lat = (p.x - cx) * side
         if lat > 5.0 and p.y < 32.0:                                           # Sylvian fissure
             zs = 2.0 + 0.28 * (25.0 - p.y)
-            disp -= 6.0 * math.exp(-((p.z - zs) / 1.8) ** 2) * smoothstep(5.0, 20.0, lat)
+            disp -= 7.0 * math.exp(-((p.z - zs) / 1.5) ** 2) * smoothstep(5.0, 20.0, lat)
+        # medial wall flattening near the longitudinal fissure
         v.co = p + v.normal * disp
     return mesh_object(f"cerebrum_{'L' if side < 0 else 'R'}", bm, coll, mat)
 
@@ -382,134 +417,315 @@ def smoothed_normal(verts, loc, fallback, radius=7.0):
 # ----------------------------------------------------------------------------
 # skull
 # ----------------------------------------------------------------------------
-def skull(brain_objs, coll, mat, P, n, hole_r=12.5):
+def _conformal_shell(brain_objs, coll, name, mat, gap, thick, smooth_iter=25):
+    """Closed shell that follows the brain `gap` mm out, `thick` mm thick."""
     bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=5, radius=1.0)
+    bmesh.ops.create_icosphere(bm, subdivisions=6, radius=1.0)
     bmesh.ops.scale(bm, vec=(95, 120, 95), verts=bm.verts)
-    obj = mesh_object("skull", bm, coll, mat)
-    obj.location = (0, -10, 0)
-    obj = bake(obj)
+    bmesh.ops.translate(bm, vec=(0, -10, 0), verts=bm.verts)
+    obj = mesh_object(name, bm, coll, mat)
     bvh, _ = bvh_of(brain_objs)
     for v in obj.data.vertices:          # shrink onto the brain, then offset outwards
         loc, nrm, _, _ = bvh.find_nearest(v.co)
         if loc is not None:
-            v.co = loc + (v.co - loc).normalized() * 4.0
+            v.co = loc + (v.co - loc).normalized() * gap
     sm = obj.modifiers.new("smooth", "SMOOTH")
-    sm.factor, sm.iterations = 1.0, 25
+    sm.factor, sm.iterations = 1.0, smooth_iter
     obj = bake(obj)
     so = obj.modifiers.new("thickness", "SOLIDIFY")
-    so.thickness, so.offset = 6.0, 1.0
-    obj = bake(obj)
-    # cut the vault (remove skull base) and drill the craniotomy
-    cutter_coll = collection("_cutters")
-    base = primitive("box", cutter_coll, "cut_base", size=(400, 400, 200), loc=(0, 0, -112.0))
-    hole = primitive("cyl", cutter_coll, "cut_hole", r=hole_r, h=60.0, seg=96)
-    hole.matrix_world = frame_from_normal(P + n * 8.0, n)
-    for c in (base, hole):
+    so.thickness, so.offset = thick, 1.0
+    return bake(obj)
+
+
+def _boolean(obj, cutters, op="DIFFERENCE"):
+    for c in cutters:
         b = obj.modifiers.new("cut", "BOOLEAN")
-        b.operation, b.object = "DIFFERENCE", c
-        try:
-            b.solver = "EXACT"
-        except Exception:
-            pass
+        b.operation, b.object = op, c
+        for attr, val in (("solver", "EXACT"), ("material_mode", "TRANSFER")):
+            try:
+                setattr(b, attr, val)
+            except Exception:
+                pass
     obj = bake(obj)
-    for c in (base, hole):
+    # smooth the anatomical surfaces, keep the flat cut faces (other material slots) flat
+    obj.data.polygons.foreach_set("use_smooth", [p.material_index == 0 for p in obj.data.polygons])
+    return obj
+
+
+def head(brain_objs, coll, mats, P, n, hole_r=12.5, cutaway=True):
+    """Skull vault (outer table / diploe / inner table look via the cut-face material)
+    and scalp, with a stepped illustration cutaway in front of the implant, so the
+    overview shows brain, bone and scalp layers and the implant seated in the bone."""
+    cutter_coll = collection("_cutters")
+    base = primitive("box", cutter_coll, "cut_base", mats["bone_cut"], size=(400, 400, 200), loc=(0, 0, -112.0))
+    hole = primitive("cyl", cutter_coll, "cut_hole", mats["bone_cut"], r=hole_r, h=60.0, seg=128)
+    hole.matrix_world = frame_from_normal(P + n * 8.0, n)
+    # the anterior-left wedge is removed from the bone, and a larger one from the scalp
+    bone_win = primitive("box", cutter_coll, "cut_bone_win", mats["bone_cut"], size=(200, 200, 300),
+                         loc=(-100 - 4.0, P.y + hole_r + 4.0 + 100, 0))
+    scalp_base = primitive("box", cutter_coll, "cut_scalp_base", mats["scalp_cut"], size=(400, 400, 200),
+                           loc=(0, 0, -104.0))
+    scalp_win = primitive("box", cutter_coll, "cut_scalp_win", mats["scalp_cut"], size=(200, 200, 300),
+                          loc=(-100 - 8.0, P.y - hole_r - 14.0 + 100, 0))
+    bone = _conformal_shell(brain_objs, coll, "skull", mats["skull"], gap=4.0, thick=6.0)
+    bone = _boolean(bone, [base, hole] + ([bone_win] if cutaway else []))
+    scalp = _conformal_shell(brain_objs, coll, "scalp", mats["scalp"], gap=10.6, thick=5.0, smooth_iter=40)
+    scalp = _boolean(scalp, [scalp_base] + ([scalp_win] if cutaway else [hole]))
+    for c in (base, hole, bone_win, scalp_base, scalp_win):
         bpy.data.objects.remove(c)
     bpy.data.collections.remove(cutter_coll)
-    obj.data.polygons.foreach_set("use_smooth", [True] * len(obj.data.polygons))
-    return obj
+    return bone, scalp
+
+
+def dura_patch(brain_objs, coll, mat, P, n, r_out=12.4, r_in=3.0):
+    """Dura over the craniotomy, cut open (r_in) where the array goes through."""
+    M = frame_from_normal(P, n)
+    bvh, _ = bvh_of(brain_objs)
+    bm = bmesh.new()
+    rings, seg = 24, 96
+    grid = []
+    for i in range(rings + 1):
+        r = r_in + (r_out - r_in) * i / rings
+        row = []
+        for j in range(seg):
+            a = 2 * math.pi * j / seg
+            q = M @ Vector((r * math.cos(a), r * math.sin(a), 6.0))
+            hit, nrm, _, _ = bvh.ray_cast(q, -n)
+            if hit is None:
+                hit = M @ Vector((r * math.cos(a), r * math.sin(a), 0.0))
+            row.append(bm.verts.new(hit + n * 0.5))
+        grid.append(row)
+    for i in range(rings):
+        for j in range(seg):
+            bm.faces.new((grid[i][j], grid[i][(j + 1) % seg], grid[i + 1][(j + 1) % seg], grid[i + 1][j]))
+    obj = mesh_object("dura", bm, coll, mat)
+    so = obj.modifiers.new("thickness", "SOLIDIFY")
+    so.thickness = 0.3
+    return bake(obj)
 
 
 # ----------------------------------------------------------------------------
 # implant
 # ----------------------------------------------------------------------------
+# Housing internals in the implant's local frame: z along the cortical normal,
+# z = 0 at the bottom of the can. Each part carries a 'layer' used by the exploded view.
+CAN_R, CAN_H, WALL = 11.5, 4.4, 0.6
+PCB_Z = 2.4          # PCB centre
+PCB_TOP = PCB_Z + 0.3
+CHIPS = [  # name, label, (sx, sy, sz), (x, y), material key
+    ("FPGA_iCE40UP5K", "iCE40\nUP5K", (7.0, 7.0, 0.9), (-3.4, 3.7), "chip"),
+    ("AFE_16ch", "AFE\n16ch", (6.0, 6.0, 0.9), (4.6, -3.6), "chip"),
+    ("BLE_SoC", "BLE", (6.0, 6.0, 0.85), (4.6, 3.6), "chip"),
+    ("PMIC_charger", "PMIC", (3.0, 3.0, 0.8), (-8.2, 2.2), "chip"),
+    ("config_flash", "FLASH", (3.0, 2.0, 0.55), (-3.4, 8.6), "chip"),
+    ("rectifier", "", (2.0, 2.0, 0.6), (-6.9, 6.6), "chip"),
+    ("crystal_12MHz", "", (2.0, 1.6, 0.55), (0.9, 7.9), "metal"),
+    ("chip_antenna", "", (3.2, 1.6, 1.1), (8.4, 5.2), "ceramic_w"),
+]
+
+
+def implant_parts(coll, mats, skip_quadrant=None, prefix=""):
+    """Returns list of (obj, layer). skip_quadrant=(sx, sy) drops small parts whose
+    centre lies in that quadrant (the seated view cuts it away)."""
+    parts = []
+
+    def add(obj, layer):
+        obj.name = prefix + obj.name
+        parts.append((obj, layer))
+        return obj
+
+    def keep(x, y):
+        return skip_quadrant is None or not (x * skip_quadrant[0] > 0 and y * skip_quadrant[1] > 0)
+
+    # titanium can: open-top cup with a seating flange, lid is the ceramic RF/charging window
+    shell = primitive("cyl", coll, "housing_titanium", mats["ti"], r=CAN_R, h=CAN_H, loc=(0, 0, CAN_H / 2), seg=128)
+    inner = primitive("cyl", coll, "_inner", r=CAN_R - WALL, h=CAN_H, loc=(0, 0, CAN_H / 2 + WALL), seg=128)
+    _boolean(shell, [inner])
+    bpy.data.objects.remove(inner)
+    add(shell, 0)
+    flange = primitive("cyl", coll, "flange_titanium", mats["ti"], r=CAN_R + 0.9, h=0.4, loc=(0, 0, CAN_H - 0.2), seg=128)
+    hole = primitive("cyl", coll, "_fh", r=CAN_R - 0.2, h=2, loc=(0, 0, CAN_H - 0.2), seg=128)
+    _boolean(flange, [hole])
+    bpy.data.objects.remove(hole)
+    add(flange, 0)
+
+    # feedthrough in the floor: alumina insulator with 6 platinum pins
+    ft = add(primitive("cyl", coll, "feedthrough_alumina", mats["ceramic_w"], r=1.6, h=0.9, loc=(6.8, 0, 0.3), seg=48), 1)
+    for k in range(6):
+        a = 2 * math.pi * k / 6
+        add(primitive("cyl", coll, f"ft_pin_{k}", mats["platinum"], r=0.12, h=1.6,
+                      loc=(6.8 + 0.9 * math.cos(a), 0.9 * math.sin(a), 0.4), seg=12), 1)
+
+    # coin Li-ion cell with nickel tabs
+    add(primitive("cyl", coll, "battery_LiIon", mats["battery"], r=8.6, h=1.4, loc=(0, 0, 1.25), seg=96), 2)
+    add(primitive("cyl", coll, "battery_cap", mats["metal"], r=7.6, h=0.06, loc=(0, 0, 1.98), seg=96), 2)
+    for k, x in enumerate((-2.0, 2.0)):
+        add(primitive("box", coll, f"battery_tab_{k}", mats["nickel"], size=(1.2, 9.6, 0.08), loc=(x, 4.6, 2.03)), 2)
+
+    # PCB (FR4, green solder mask) with ENIG pads and components
+    add(primitive("cyl", coll, "pcb", mats["pcb"], r=10.6, h=0.6, loc=(0, 0, PCB_Z), seg=128), 3)
+    rects = []
+    for name, lab, (sx, sy, sz), (x, y), mk in CHIPS:
+        rects.append((x, y, sx / 2 + 0.6, sy / 2 + 0.6))
+        if not keep(x, y):
+            continue
+        add(primitive("box", coll, name, mats[mk], size=(sx, sy, sz), loc=(x, y, PCB_TOP + sz / 2)), 3)
+        if mk == "chip":   # exposed pads / leads around QFN packages
+            add(primitive("box", coll, name + "_pads", mats["gold"], size=(sx + 0.5, sy + 0.5, 0.05),
+                          loc=(x, y, PCB_TOP + 0.025)), 3)
+            add(primitive("sphere", coll, name + "_pin1", mats["label"], r=0.18, sub=1,
+                          loc=(x - sx / 2 + 0.6, y + sy / 2 - 0.6, PCB_TOP + sz)), 3)
+        if lab:
+            cu = bpy.data.curves.new(name + "_mark", "FONT")
+            cu.body, cu.size, cu.align_x, cu.align_y = lab, min(sx, sy) * 0.22, "CENTER", "CENTER"
+            o = bpy.data.objects.new(name + "_marking", cu)
+            link(o, coll)
+            o.location = (x, y, PCB_TOP + sz + 0.01)
+            cu.materials.append(mats["marking"])
+            add(o, 3)
+    # 0402 passives scattered where there is room
+    rnd = __import__("random").Random(7)
+    placed = 0
+    for _ in range(4000):
+        if placed >= 46:
+            break
+        x, y = rnd.uniform(-9.5, 9.5), rnd.uniform(-9.5, 9.5)
+        if x * x + y * y > 9.3 ** 2 or not keep(x, y):
+            continue
+        if any(abs(x - cx) < hx + 0.5 and abs(y - cy) < hy + 0.5 for cx, cy, hx, hy in rects):
+            continue
+        rot = rnd.random() < 0.5
+        rects.append((x, y, 0.7, 0.7))
+        cap = rnd.random() < 0.65
+        o = primitive("box", coll, f"{'C' if cap else 'R'}{placed}", mats["cap" if cap else "res"],
+                      size=(1.0, 0.5, 0.35) if not rot else (0.5, 1.0, 0.35), loc=(x, y, PCB_TOP + 0.175))
+        add(o, 3)
+        for s in (-1, 1):   # solder terminations
+            add(primitive("box", coll, f"term{placed}{s}", mats["metal"],
+                          size=(0.2, 0.52, 0.37) if not rot else (0.52, 0.2, 0.37),
+                          loc=(x + (0.42 * s if not rot else 0), y + (0.42 * s if rot else 0), PCB_TOP + 0.185)), 3)
+        placed += 1
+
+    # flat spiral charging coil under the lid
+    cu = bpy.data.curves.new("charging_coil", "CURVE")
+    cu.dimensions = "3D"
+    cu.bevel_depth, cu.bevel_resolution = 0.09, 2
+    sp = cu.splines.new("POLY")
+    turns, r0, r1, nseg = 9, 8.2, 10.4, 9 * 96
+    sp.points.add(nseg)
+    for i in range(nseg + 1):
+        f = i / nseg
+        a = 2 * math.pi * turns * f
+        r = r0 + (r1 - r0) * f
+        sp.points[i].co = (r * math.cos(a), r * math.sin(a), 4.05, 1.0)
+    coil = bpy.data.objects.new("charging_coil", cu)
+    cu.materials.append(mats["copper"])
+    link(coil, coll)
+    add(coil, 4)
+    add(primitive("cyl", coll, "ferrite_sheet", mats["ferrite"], r=10.5, h=0.15, loc=(0, 0, 3.85), seg=96), 4)
+
+    # ceramic (alumina) lid: RF and inductive power pass through it, titanium would block both
+    add(primitive("cyl", coll, "lid_alumina", mats["ceramic_w"], r=CAN_R + 0.9, h=0.6, loc=(0, 0, CAN_H + 0.3), seg=128), 5)
+    return parts
+
+
 def implant(P, n, coll, mats, cam_side):
-    """Housing seated in the craniotomy. Local frame: z along cortical normal,
-    origin at housing bottom (5.5 mm above the pia)."""
+    """Seated housing with a cutaway quadrant facing the implant camera."""
     root = bpy.data.objects.new("IMPLANT_FRAME", None)
     link(root, coll)
     root.matrix_world = frame_from_normal(P + n * 5.5, n)
-    parts = []
-
-    def add(obj):
-        obj.parent = root
-        parts.append(obj)
-        return obj
-
-    # cutaway: remove the quadrant facing the implant camera from every disc layer
-    cut = primitive("box", coll, "_cut", size=(14, 14, 12),
-                    loc=(math.copysign(7, cam_side.x), math.copysign(7, cam_side.y), 2.5))
+    sx, sy = (1 if cam_side.x > 0 else -1), (1 if cam_side.y > 0 else -1)
+    parts = implant_parts(coll, mats, skip_quadrant=(sx, sy))
+    cut = primitive("box", coll, "_cut", size=(14, 14, 14), loc=(7 * sx, 7 * sy, 2.5))
     cut.parent = root
-
-    def cutaway(obj, extra=()):
-        for c in (*extra, cut):
-            b = obj.modifiers.new("b", "BOOLEAN")
-            b.operation, b.object = "DIFFERENCE", c
-        bpy.context.view_layer.update()
-        dg = bpy.context.evaluated_depsgraph_get()
-        me = bpy.data.meshes.new_from_object(obj.evaluated_get(dg))
-        mats_ = list(obj.data.materials)
-        obj.modifiers.clear()
-        obj.data = me
-        me.materials.clear()
-        for m in mats_:
-            me.materials.append(m)
-        return obj
-
-    # titanium can (open top; the lid is the ceramic RF/charging window)
-    shell = add(primitive("cyl", coll, "housing_titanium", mats["ti"], r=11.5, h=4.4, loc=(0, 0, 2.2), seg=96))
-    inner = primitive("cyl", coll, "_inner", r=10.9, h=4.4, loc=(0, 0, 2.6), seg=96)
-    inner.parent = root
-    cutaway(shell, extra=(inner,))
-    bpy.data.objects.remove(inner)
-    for name, mat_, kw in (("battery_LiIon", "battery", dict(r=8.0, h=1.6, loc=(0, 0, 1.2))),
-                           ("pcb", "pcb", dict(r=10.5, h=0.6, loc=(0, 0, 2.4))),
-                           ("rf_window_ceramic", "ceramic", dict(r=11.5, h=0.6, loc=(0, 0, 4.7)))):
-        cutaway(add(primitive("cyl", coll, name, mats[mat_], seg=96, **kw)))
-    cutaway(add(primitive("torus", coll, "charging_coil", mats["copper"], R=9.6, r=0.35, loc=(0, 0, 4.0))))
+    half = primitive("box", coll, "_cut_half", size=(30, 15, 14), loc=(0, 7.5 * sy, 6.0))   # lid layers
+    half.parent = root
+    bpy.context.view_layer.update()
+    out = []
+    for obj, layer in parts:
+        obj.parent = root
+        if obj.type == "MESH":
+            xs = [v.co.x for v in obj.data.vertices]
+            if max(xs) - min(xs) > 9:          # the discs (can, cell, PCB, lid) get cut
+                bpy.context.view_layer.update()
+                top = obj.name.startswith(("lid", "ferrite", "flange"))
+                _boolean(obj, [half] if top else [cut])
+                obj.parent = root
+        out.append(obj)
+    # the coil is a curve: cut it by converting to mesh first
+    coil = next(o for o in out if o.name == "charging_coil")
+    me = bpy.data.meshes.new_from_object(coil.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    cmesh = bpy.data.objects.new("charging_coil_mesh", me)
+    link(cmesh, coll)
+    cmesh.parent = root
+    bpy.context.view_layer.update()
+    _boolean(cmesh, [half])
+    out = [o for o in out if o is not coil] + [cmesh]
+    bpy.data.objects.remove(coil)
     bpy.data.objects.remove(cut)
+    bpy.data.objects.remove(half)
 
-    # components on the PCB, all outside the cutaway quadrant (x<0, y<0)
-    comps = [("SoC_FPGA_iCE40UP5K", (7.0, 7.0, 0.9), (-3.5, 4.0), mats["chip"]),
-             ("AFE_16ch", (4.0, 4.0, 0.8), (5.0, -3.5), mats["chip"]),
-             ("PMIC", (3.0, 3.0, 0.8), (7.5, 3.0), mats["chip"]),
-             ("radio_BLE", (3.0, 3.0, 0.8), (3.5, 7.0), mats["chip"]),
-             ("crystal", (2.0, 1.2, 0.5), (8.5, -0.5), mats["metal"])]
-    for name, size, (x, y), m in comps:
-        add(primitive("box", coll, name, m, size=size, loc=(x, y, 2.7 + size[2] / 2)))
-    add(primitive("cyl", coll, "feedthrough", mats["ceramic"], r=1.2, h=1.2, loc=(7.0, 0, -0.4)))
-
-    # lead: feedthrough -> down through the dura -> array (array top at z=-5.25)
+    # lead: flat polyimide ribbon from the feedthrough, service loop, down through the dura to the array
     cu = bpy.data.curves.new("lead", "CURVE")
     cu.dimensions = "3D"
-    cu.bevel_depth, cu.bevel_resolution = 0.28, 4
-    sp = cu.splines.new("BEZIER")
-    pts = [(7.0, 0, -1.0), (8.5, 0, -3.2), (4.0, 0, -5.0), (1.0, 0, -5.12)]
-    sp.bezier_points.add(len(pts) - 1)
-    for bp, co in zip(sp.bezier_points, pts):
+    cu.extrude = 0.45
+    cu.bevel_depth, cu.bevel_resolution = 0.06, 1
+    sp_ = cu.splines.new("BEZIER")
+    pts = [(6.8, 0, -0.3), (8.0, 0.5, -2.2), (11.0, 3.0, -3.4), (12.5, -1.0, -4.0), (8.5, -2.0, -4.9),
+           (3.0, -0.6, -5.15), (0.9, 0, -5.2)]
+    sp_.bezier_points.add(len(pts) - 1)
+    for bp, co in zip(sp_.bezier_points, pts):
         bp.co = co
         bp.handle_left_type = bp.handle_right_type = "AUTO"
     lead = bpy.data.objects.new("lead_polyimide", cu)
     cu.materials.append(mats["lead"])
     link(lead, coll)
-    add(lead)
+    lead.parent = root
+    out.append(lead)
+    return root, out
+
+
+def exploded_implant(coll, mats, origin, axis_gap=4.2):
+    """Same parts, no cutaway, separated along z by layer, standing on their own at `origin`."""
+    root = bpy.data.objects.new("EXPLODED_FRAME", None)
+    link(root, coll)
+    root.location = origin
+    parts = implant_parts(coll, mats, prefix="x_")
+    for obj, layer in parts:
+        obj.parent = root
+        obj.location.z += layer * axis_gap
     return root, parts
 
 
-def labels(coll, items, cam):
+def labels(coll, items, cam, size=1.3, mat=None):
+    """Text labels that face the camera, each with a thin leader line to its anchor."""
     out = []
-    for text, loc in items:
+    lmat = mat or material("label_text", (1, 1, 1), emission=(1, 1, 1), strength=2.0)
+    for text, loc, anchor in items:
         cu = bpy.data.curves.new(text, "FONT")
         cu.body = text
-        cu.size = 1.3
-        cu.align_x = "CENTER"
+        cu.size = size
+        cu.align_x = "LEFT"
+        cu.align_y = "CENTER"
         o = bpy.data.objects.new("label_" + text, cu)
         link(o, coll)
         o.location = loc
         c = o.constraints.new("TRACK_TO")
         c.target, c.track_axis, c.up_axis = cam, "TRACK_Z", "UP_Y"
-        o.data.materials.append(material("label_" + text, (1, 1, 1), emission=(1, 1, 1), strength=2.0))
+        cu.materials.append(lmat)
         out.append(o)
+        if anchor is not None:
+            lc = bpy.data.curves.new("leader_" + text, "CURVE")
+            lc.dimensions = "3D"
+            lc.bevel_depth = size * 0.035
+            s = lc.splines.new("POLY")
+            s.points.add(1)
+            s.points[0].co = (*loc, 1)
+            s.points[1].co = (*anchor, 1)
+            lo = bpy.data.objects.new("label_leader_" + text, lc)
+            lc.materials.append(lmat)
+            link(lo, coll)
+            out.append(lo)
     return out
 
 
@@ -633,14 +849,21 @@ def animate_glow(obj, frames, n_frames, tau=1.5):
 # ----------------------------------------------------------------------------
 # main
 # ----------------------------------------------------------------------------
-def main():
+def main(argv=None):
+    if argv is not None:
+        sys.argv = ["blender", "--"] + list(argv)
     args = parse_args()
+    if args.live:
+        args.no_render = True
     with open(args.data) as f:
         data = json.load(f)
     os.makedirs(args.out, exist_ok=True)
 
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    sc = bpy.context.scene
+    if args.live:
+        sc = fresh_scene()
+    else:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        sc = bpy.context.scene
     sc.unit_settings.system = "METRIC"
     sc.unit_settings.scale_length = 0.001
     sc.unit_settings.length_unit = "MILLIMETERS"
@@ -648,12 +871,20 @@ def main():
     mats = dict(
         ti=material("titanium", (0.62, 0.62, 0.64), metallic=1.0, rough=0.28),
         battery=material("battery", (0.15, 0.15, 0.17), metallic=0.6, rough=0.4),
-        pcb=material("pcb_polyimide", (0.55, 0.33, 0.08), rough=0.45),
+        pcb=material("pcb_soldermask", (0.04, 0.22, 0.10), rough=0.3),
+        gold=material("enig_gold", (1.0, 0.76, 0.33), metallic=1.0, rough=0.2),
+        platinum=material("platinum", (0.85, 0.85, 0.82), metallic=1.0, rough=0.15),
+        nickel=material("nickel", (0.7, 0.68, 0.62), metallic=1.0, rough=0.3),
+        cap=material("mlcc", (0.55, 0.42, 0.28), rough=0.5),
+        res=material("resistor", (0.03, 0.03, 0.03), rough=0.4),
+        marking=material("laser_marking", (0.75, 0.75, 0.75), rough=0.8),
+        ferrite=material("ferrite", (0.12, 0.12, 0.13), rough=0.7),
+        ceramic_w=material("alumina", (0.93, 0.92, 0.88), rough=0.35, subsurface=0.1),
         chip=material("chip_package", (0.05, 0.05, 0.06), rough=0.35),
         metal=material("metal", (0.8, 0.8, 0.8), metallic=1.0, rough=0.2),
         copper=material("copper", (0.95, 0.5, 0.3), metallic=1.0, rough=0.25),
         ceramic=material("zirconia", (0.92, 0.92, 0.9), rough=0.3, alpha=0.55),
-        lead=material("lead", (0.85, 0.6, 0.15), rough=0.35),
+        lead=material("polyimide", (0.85, 0.52, 0.10), rough=0.3, alpha=0.9),
         silicon=material("silicon", (0.55, 0.58, 0.65), metallic=0.85, rough=0.25),
         site=glow_material("electrode_site", (0.9, 0.85, 0.5), (1.0, 0.85, 0.2), k=60.0),
         tissue=material("tissue", (0.85, 0.55, 0.55), rough=0.6, alpha=0.08),
@@ -662,7 +893,11 @@ def main():
         pyr=glow_material("pyramidal", (0.08, 0.12, 0.25), (0.35, 0.75, 1.0), k=60.0),
         inter=glow_material("interneuron", (0.25, 0.06, 0.08), (1.0, 0.35, 0.3), k=60.0),
         dendrite=material("dendrite", (0.4, 0.5, 0.7), rough=0.5, alpha=0.12),
-        skull=material("bone", (0.92, 0.88, 0.78), rough=0.6, alpha=0.12),
+        skull=material("bone", (0.90, 0.86, 0.76), rough=0.55, subsurface=0.05),
+        bone_cut=material("bone_diploe", (0.80, 0.62, 0.48), rough=0.9),
+        scalp=material("scalp_skin", (0.80, 0.55, 0.44), rough=0.5, subsurface=0.2),
+        scalp_cut=material("scalp_section", (0.78, 0.38, 0.36), rough=0.7),
+        dura=material("dura_mater", (0.88, 0.86, 0.80), rough=0.35, alpha=0.75, subsurface=0.2),
     )
 
     c_brain = collection("Brain")
@@ -693,7 +928,8 @@ def main():
     t1 = M.col[0].xyz
     t2 = M.col[1].xyz
 
-    skull(brain_objs, c_skull, mats["skull"], P, n)
+    head(brain_objs, c_skull, mats, P, n)
+    dura_patch(brain_objs[:1] if procedural else brain_objs, c_skull, mats["dura"], P, n)
     # cutaway faces the implant camera, which sits at -t1 / -t2 in housing frame
     impl_root, impl_parts = implant(P, n, c_impl, mats, cam_side=Vector((-1, -1, 0)))
     arr_root, sites, neurons, blk = array_and_tissue(P, n, data, c_array, c_tissue, mats)
@@ -709,14 +945,24 @@ def main():
         look_at(o, target, up)
         return o
 
-    cam_over = camera("CAM_overview", Vector((-330, 170, 120)), Vector((0, -10, 0)), lens=50, up=Vector((0, 0, 1)))
-    cam_impl = camera("CAM_implant", P + n * 40 - t1 * 32 - t2 * 32, P + n * 6.5, lens=60, up=n)
+    cam_over = camera("CAM_overview", Vector((-300, 210, 250)), Vector((-8, -4, 4)), lens=46, up=Vector((0, 0, 1)))
+    cam_impl = camera("CAM_implant", P + n * 50 - t1 * 22 - t2 * 34, P + n * 6.0 - t2 * 1.0, lens=44, up=n)
     cam_arr = camera("CAM_array", P - n * 0.4 - t1 * 4.5 - t2 * 5.5, P - n * 1.1, lens=40,
                      clip=(0.01, 500), up=n)
-    labels(c_impl, [("SoC / FPGA", M @ Vector((-3.5, 4.0, 11.5))),
-                    ("16-ch AFE", M @ Vector((6.0, -4.0, 10.0))),
-                    ("Li-ion cell", M @ Vector((-9.0, -9.0, 1.5))),
-                    ("lead to array", M @ Vector((11.0, 0.0, 0.5)))], cam_impl)
+    c_expl = collection("ImplantExploded")
+    EX = Vector((260.0, 0.0, 0.0))
+    exploded_implant(c_expl, mats, EX)
+    cam_expl = camera("CAM_exploded", EX + Vector((-52, -66, 40)), EX + Vector((7, 0, 11.0)), lens=42,
+                      up=Vector((0, 0, 1)))
+    g = 4.2
+    lab = [("Ceramic lid (RF + charging window)", (16, 0, 5 * g + 4.7), (8, 0, 5 * g + 4.7)),
+           ("Charging coil + ferrite", (16, 0, 4 * g + 4.0), (10.4, 0, 4 * g + 4.05)),
+           ("PCB: iCE40 FPGA, 16-ch AFE, BLE, PMIC", (16, 0, 3 * g + 3.2), (9, 0, 3 * g + 2.7)),
+           ("Li-ion cell", (16, 0, 2 * g + 1.3), (8.6, 0, 2 * g + 1.3)),
+           ("Feedthrough (Pt pins in alumina)", (16, 0, 1 * g + 0.3), (8.4, 0, 1 * g + 0.3)),
+           ("Titanium can, 23 mm", (16, 0, 1.5), (11.6, 0, 1.5))]
+    labels(c_expl, [(t, EX + Vector(a) + Vector((0, 0, 0)), EX + Vector(b)) for t, a, b in lab], cam_expl,
+           size=1.25)
 
     sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
     sun.data.energy = 4.5
@@ -791,6 +1037,9 @@ def main():
                     sh.show_shadows = True
                     sh.color_type = "MATERIAL"
                     sp.clip_start, sp.clip_end = 0.01, 5000.0
+    if args.live:
+        print("[live] built into scene", sc.name)
+        return
     blend_path = os.path.join(os.path.abspath(args.out), "fpgaxon_scene.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     print(f"[save] {blend_path}")
@@ -801,6 +1050,7 @@ def main():
         "overview": (cam_over, dict(tissue=False, labels=False)),
         "implant": (cam_impl, dict(tissue=False, labels=True)),
         "array": (cam_arr, dict(tissue=True, labels=False, hide_big=True)),
+        "exploded": (cam_expl, dict(tissue=False, labels=False, hide_big=True, exploded=True)),
     }
     label_objs = [o for o in c_impl.objects if o.name.startswith("label_")]
     rdir = os.path.join(os.path.abspath(args.out), "renders")
@@ -815,6 +1065,11 @@ def main():
         for o in impl_parts:
             if o.name != "lead_polyimide":
                 o.hide_render = big
+        c_expl.hide_render = not opt.get("exploded", False)
+        c_array.hide_render = opt.get("exploded", False)
+        for o in impl_parts:
+            if o.name == "lead_polyimide":
+                o.hide_render = opt.get("exploded", False)
         sc.camera = cam
         sc.render.filepath = os.path.join(rdir, f"{name}.png")
         bpy.ops.render.render(write_still=True)
@@ -826,5 +1081,5 @@ def main():
         bpy.ops.render.render(animation=True)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and "--live-import" not in sys.argv:
     main()
