@@ -6,6 +6,22 @@ mixed-signal die on a future SoC; on the FPGA prototype it is an external
 SPI AFE chip read by rtl/afe/afe_spi_master.sv.
 """
 import numpy as np
+from scipy import signal
+
+
+def frontend(total_uv, cfg, fs):
+    """Amplifier passband: 1st-order high-pass at afe_fl_hz (blocks the electrode
+    DC offset) and 2nd-order low-pass at afe_fh_hz (anti-alias). Filters start
+    in steady state, as if the implant had been running."""
+    out = np.empty_like(total_uv)
+    hp = signal.butter(1, cfg.afe_fl_hz, "highpass", fs=fs, output="sos")
+    lp = signal.butter(2, cfg.afe_fh_hz, "lowpass", fs=fs, output="sos")
+    for ch in range(total_uv.shape[0]):
+        x = total_uv[ch] - total_uv[ch, 0]
+        y, _ = signal.sosfilt(hp, x, zi=np.zeros((1, 2)))
+        y, _ = signal.sosfilt(lp, y, zi=signal.sosfilt_zi(lp) * y[0])
+        out[ch] = y
+    return out
 
 
 def digitize(total_uv, cfg):

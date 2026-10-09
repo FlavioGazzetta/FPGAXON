@@ -2,6 +2,10 @@
 
 - Izhikevich neurons: regular-spiking pyramidal cells (excitatory) and
   fast-spiking interneurons (inhibitory).
+- A fraction of pyramidal cells are intrinsically bursting (Izhikevich IB),
+  as many L5 thick-tufted cells are; bursts matter for detection because
+  spike amplitude drops within a burst (see extracellular.py).
+- Activity leads movement by 50-150 ms (Moran & Schwartz 1999).
 - Pyramidal cells are cosine-tuned to hand velocity (Georgopoulos-style
   preferred directions, loosely clustered per cortical column) and also
   respond to speed.
@@ -16,6 +20,7 @@ surface (array centred at 0,0) and z = depth below the pia (positive down).
 import numpy as np
 
 RS = dict(a=0.02, b=0.2, c=-65.0, d=8.0)   # regular spiking (pyramidal)
+IB = dict(a=0.02, b=0.2, c=-55.0, d=4.0)   # intrinsically bursting (L5 thick-tufted pyramidal)
 FS = dict(a=0.10, b=0.2, c=-65.0, d=2.0)   # fast spiking (interneuron)
 
 
@@ -47,10 +52,12 @@ def build_population(cfg, rng):
     sites = electrode_sites(cfg)
     pos, home, exc = place_neurons(cfg, sites, rng)
     n = len(pos)
-    a = np.where(exc, RS["a"], FS["a"]) * rng.uniform(0.9, 1.1, n)
-    b = np.where(exc, RS["b"], FS["b"])
-    c = np.where(exc, RS["c"], FS["c"]) + np.where(exc, rng.uniform(0, 5, n), 0)
-    d = np.where(exc, RS["d"], FS["d"]) - np.where(exc, rng.uniform(0, 2, n), 0)
+    burst = exc & (rng.random(n) < cfg.frac_ib)       # a share of L5 pyramids fire in bursts
+    pick = lambda k: np.where(burst, IB[k], np.where(exc, RS[k], FS[k]))
+    a = pick("a") * rng.uniform(0.9, 1.1, n)
+    b = pick("b")
+    c = pick("c") + np.where(exc & ~burst, rng.uniform(0, 5, n), 0)
+    d = pick("d") - np.where(exc & ~burst, rng.uniform(0, 2, n), 0)
     # preferred directions: partially clustered around each tip (M1 has a
     # weak columnar organisation of PDs), von Mises spread around a site mean
     site_pd = rng.uniform(0, 2 * np.pi, len(sites))
@@ -59,6 +66,8 @@ def build_population(cfg, rng):
     speed_gain = rng.uniform(0.0, 2.0, n)
     i_base = np.where(exc, rng.uniform(-3.5, -0.5, n), rng.uniform(0.0, 2.0, n))
     beta_gain = rng.uniform(0.5, 1.5, n)
+    # M1 activity leads the movement it encodes (Moran & Schwartz 1999: ~100 ms)
+    lead_s = rng.uniform(cfg.lead_ms[0], cfg.lead_ms[1], n) * 1e-3
 
     # sparse recurrent connectivity (each neuron receives K inputs)
     K = 20
@@ -66,8 +75,9 @@ def build_population(cfg, rng):
     w = np.where(exc[pre], 0.6, -1.2) * rng.uniform(0.5, 1.5, (n, K))
     W = np.zeros((n, n))
     np.add.at(W, (np.repeat(np.arange(n), K), pre.ravel()), w.ravel())
-    return dict(sites=sites, pos=pos, home=home, exc=exc, a=a, b=b, c=c, d=d, pd=pd,
-                tune=tune, speed_gain=speed_gain, i_base=i_base, beta_gain=beta_gain, W=W)
+    return dict(sites=sites, pos=pos, home=home, exc=exc, burst=burst, a=a, b=b, c=c, d=d, pd=pd,
+                site_pd=site_pd, tune=tune, speed_gain=speed_gain, i_base=i_base, beta_gain=beta_gain,
+                lead_s=lead_s, W=W)
 
 
 def beta_drive(t, moving, rng, f0=20.0):
@@ -98,15 +108,17 @@ def simulate(pop, task, cfg, rng):
     syn = np.zeros(n)
     ou = np.zeros(n)
     tau_syn, tau_ou, sig_ou = 5.0, 5.0, 6.0
-    pdv = np.stack([np.cos(pop["pd"]), np.sin(pop["pd"])], 1)
-    drive_dir = pop["tune"] * (vel @ pdv.T) / vmax  # (nt, n) precomputed
+    cpd, spd = np.cos(pop["pd"]), np.sin(pop["pd"])
     speed = np.linalg.norm(vel, axis=1) / vmax
+    lead = np.round(pop["lead_s"] / dt_s).astype(int)
 
     spk_t, spk_n = [], []
     ou_k = np.sqrt(2 * dt / tau_ou) * sig_ou
     for k in range(nt):
         ou += -ou * dt / tau_ou + ou_k * rng.standard_normal(n)
-        I = (pop["i_base"] + drive_dir[k] + pop["speed_gain"] * speed[k]
+        j = np.minimum(k + lead, nt - 1)           # each cell encodes the velocity it will produce
+        drive_dir = pop["tune"] * (vel[j, 0] * cpd + vel[j, 1] * spd) / vmax
+        I = (pop["i_base"] + drive_dir + pop["speed_gain"] * speed[j]
              + 1.5 * pop["beta_gain"] * beta[k] + syn + ou)
         for _ in range(2):  # two half-steps for numerical stability
             v += 0.5 * dt * (0.04 * v * v + 5 * v + 140 - u + I)

@@ -46,9 +46,28 @@ def detection_stats(events, ext, thr_codes, chip, sim, n_frames):
         else:
             fp_rate = 0.0
         ev_rate = len(e_ts) / ((n_frames - armed) / chip.fs)
+        # detector-independent view: sensitivity for units above fixed amplitudes
+        by_amp = {}
+        for a_uv in AMP_CLASSES_UV:
+            u = np.nonzero(amp[ch] >= a_uv)[0]
+            g = s_t[np.isin(s_n, u) & (s_t > armed)]
+            by_amp[a_uv] = (int(matched(g).sum()), len(g))
         rows.append(dict(ch=ch, thr_uv=thr_uv, n_det_units=len(det_units),
-                         sensitivity=sens, fp_hz=fp_rate, event_hz=ev_rate))
+                         sensitivity=sens, fp_hz=fp_rate, event_hz=ev_rate, by_amp=by_amp))
     return rows
+
+
+AMP_CLASSES_UV = (50, 80, 120)
+
+
+def sens_by_amplitude(rows):
+    """Pooled over channels: fraction of spikes detected from units >= each amplitude."""
+    out = {}
+    for a in AMP_CLASSES_UV:
+        hit = sum(r["by_amp"][a][0] for r in rows)
+        tot = sum(r["by_amp"][a][1] for r in rows)
+        out[a] = hit / tot if tot else float("nan")
+    return out
 
 
 def _bin_counts(events, n_ch, fs, bin_s, n_bins):
@@ -72,7 +91,18 @@ def _beta_power(lfp_frames, n_ch, lfp_fs, bin_s, n_bins):
     return np.log(out + 1.0)
 
 
-def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_frac=0.7, lam=100.0):
+def _sbp_bins(sbp_frames, n_ch, sbp_fs, bin_s, n_bins):
+    seqs = sorted(sbp_frames)
+    S = np.stack([sbp_frames[s] for s in seqs], 0).astype(float)    # (n_sbp, n_ch)
+    k = max(1, int(round(bin_s * sbp_fs)))
+    nb = min(n_bins, S.shape[0] // k)
+    out = np.zeros((n_bins, n_ch))
+    out[:nb] = S[: nb * k].reshape(nb, k, n_ch).mean(1)
+    return out
+
+
+def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_frac=0.7, lam=100.0,
+                    sbp_frames=None):
     dur = task["t"][-1]
     n_bins = int(dur / bin_s)
     dt = task["t"][1] - task["t"][0]
@@ -90,7 +120,11 @@ def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_fr
     results = {}
     start = int(chip.warmup / chip.fs / bin_s) + lags
     n_tr = start + int((n_bins - start) * train_frac)
-    for name, F in (("spikes", spikes), ("spikes+lfp", np.concatenate([spikes, beta], 1))):
+    feats = [("spikes", spikes), ("spikes+lfp", np.concatenate([spikes, beta], 1))]
+    if sbp_frames:
+        sbp = _sbp_bins(sbp_frames, chip.n_ch, chip.fs / chip.sbp_dec, bin_s, n_bins)
+        feats += [("sbp", sbp), ("spikes+sbp+lfp", np.concatenate([spikes, sbp, beta], 1))]
+    for name, F in feats:
         X = lagged(F)
         mu, sd = X[start:n_tr].mean(0), X[start:n_tr].std(0) + 1e-9
         Xn = np.concatenate([(X - mu) / sd, np.ones((n_bins, 1))], 1)
