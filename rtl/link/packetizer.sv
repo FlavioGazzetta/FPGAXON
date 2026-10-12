@@ -1,3 +1,9 @@
+// Uplink packets (payload, before COBS framing), big-endian fields:
+//   SPIKE: 01 ch ts[31:0] peak[15:0]
+//   LFP:   02 seq[15:0] N x lfp[15:0]
+//   SBP:   03 seq[15:0] N x sbp[15:0]
+// each followed by CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) of the payload.
+// m_last marks the final CRC byte, so cobs_enc can close the frame.
 module packetizer #(
   parameter int N_CH = 16,
   parameter int CH_W = 4
@@ -15,33 +21,49 @@ module packetizer #(
   output logic [CH_W:0] lfp_raddr, // {bank, chan}
   input logic [15:0] lfp_rdata, // valid the clock after lfp_raddr
 
+  input logic sbp_done,
+  input logic [15:0] sbp_seq,
+  output logic [CH_W:0] sbp_raddr,
+  input logic [15:0] sbp_rdata,
+
   output logic m_valid,
   output logic [7:0] m_data,
+  output logic m_last,
   input logic m_ready,
 
-  output logic [15:0] lfp_overruns // LFP frames replaced before they were sent
+  output logic [15:0] lfp_overruns, // frames replaced before they were sent
+  output logic [15:0] sbp_overruns
 
 );
 
-  typedef enum logic [2:0] {IDLE, POP, LOAD, SEND, LFP_READ, LFP_LOAD} state_t;
+  typedef enum logic [2:0] {IDLE, POP, LOAD, SEND, WORD_READ, WORD_LOAD, CRC_LOAD, CRC_SEND} state_t;
+  typedef enum logic [1:0] {M_SPIKE, M_LFP, M_SBP} mode_t;
 
   state_t state;
   state_t next_state;
 
   logic [63:0] sh; // bytes go out from the top
   logic [3:0] nbytes; // left in sh
-  logic mode_lfp;
-  logic [CH_W:0] lch; // LFP channels loaded so far
-  logic pend; // an LFP frame is waiting
-  logic [15:0] pend_seq;
+  mode_t mode;
+  logic [CH_W:0] wch; // words loaded so far
+  logic lpend; // an LFP frame is waiting
+  logic spend; // an SBP frame is waiting
+  logic [15:0] lpend_seq;
+  logic [15:0] spend_seq;
   logic [15:0] cur_seq;
   logic take_lfp;
+  logic take_sbp;
   logic last_byte;
-  logic more_lfp;
+  logic more_words;
+  logic [15:0] crc;
+  logic [15:0] crc_n;
+  logic xfer;
 
-  assign take_lfp = state == IDLE && pend; // LFP first -> its buffer is only double-buffered
+  assign take_lfp = state == IDLE && lpend; // LFP and SBP first -> their buffers are only double-buffered
+  assign take_sbp = state == IDLE && !lpend && spend;
+  assign xfer = m_valid && m_ready;
   assign last_byte = m_ready && nbytes == 4'd1;
-  assign more_lfp = mode_lfp && lch != (CH_W+1)'(N_CH);
+  assign more_words = mode != M_SPIKE && wch != (CH_W+1)'(N_CH);
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -54,47 +76,71 @@ module packetizer #(
   always_comb begin
     next_state = state;
     case (state)
-      IDLE: next_state = pend ? SEND : (!fifo_empty ? POP : IDLE);
+      IDLE: next_state = (lpend || spend) ? SEND : (!fifo_empty ? POP : IDLE);
       POP: next_state = LOAD;
       LOAD: next_state = SEND;
-      SEND: next_state = last_byte ? (more_lfp ? LFP_READ : IDLE) : SEND;
-      LFP_READ: next_state = LFP_LOAD;
-      LFP_LOAD: next_state = SEND;
+      SEND: next_state = last_byte ? (more_words ? WORD_READ : CRC_LOAD) : SEND;
+      WORD_READ: next_state = WORD_LOAD;
+      WORD_LOAD: next_state = SEND;
+      CRC_LOAD: next_state = CRC_SEND;
+      CRC_SEND: next_state = last_byte ? IDLE : CRC_SEND;
       default: next_state = IDLE;
     endcase
   end
 
   assign fifo_rd = state == POP;
-  assign lfp_raddr = {cur_seq[0], lch[CH_W-1:0]};
-  assign m_valid = state == SEND;
+  assign lfp_raddr = {cur_seq[0], wch[CH_W-1:0]};
+  assign sbp_raddr = {cur_seq[0], wch[CH_W-1:0]};
+  assign m_valid = state == SEND || state == CRC_SEND;
   assign m_data = sh[63:56];
+  assign m_last = state == CRC_SEND && nbytes == 4'd1;
+
+  // CRC-16/CCITT-FALSE, one byte per clock
+  always_comb begin
+    crc_n = crc ^ {m_data, 8'h00};
+    for (int i = 0; i < 8; i++) begin
+      crc_n = crc_n[15] ? {crc_n[14:0], 1'b0} ^ 16'h1021 : {crc_n[14:0], 1'b0};
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (state == IDLE) begin
+      crc <= 16'hFFFF;
+    end else if (state == SEND && xfer) begin
+      crc <= crc_n;
+    end
+  end
 
   always_ff @(posedge clk) begin
     case (state)
       IDLE: begin
-        if (pend) begin // header -> 5A 20 seq
-          sh <= {8'h5A, 8'h20, pend_seq, 32'h0};
-          nbytes <= 4'd4;
-          mode_lfp <= 1'b1;
-          cur_seq <= pend_seq;
-          lch <= '0;
+        if (lpend || spend) begin // header -> type seq
+          sh <= {lpend ? 8'h02 : 8'h03, lpend ? lpend_seq : spend_seq, 40'h0};
+          nbytes <= 4'd3;
+          mode <= lpend ? M_LFP : M_SBP;
+          cur_seq <= lpend ? lpend_seq : spend_seq;
+          wch <= '0;
         end
       end
-      LOAD: begin // A5 1c ts peak
-        sh <= {8'hA5, 4'h1, fifo_dout[19:16], fifo_dout[51:20], fifo_dout[15:0]};
+      LOAD: begin // 01 ch ts peak
+        sh <= {8'h01, 8'(fifo_dout[19:16]), fifo_dout[51:20], fifo_dout[15:0]};
         nbytes <= 4'd8;
-        mode_lfp <= 1'b0;
+        mode <= M_SPIKE;
       end
-      SEND: begin
+      SEND, CRC_SEND: begin
         if (m_ready) begin
           sh <= {sh[55:0], 8'h00};
           nbytes <= nbytes - 1'b1;
         end
       end
-      LFP_LOAD: begin
-        sh <= {lfp_rdata, 48'h0};
+      WORD_LOAD: begin
+        sh <= {mode == M_LFP ? lfp_rdata : sbp_rdata, 48'h0};
         nbytes <= 4'd2;
-        lch <= lch + 1'b1;
+        wch <= wch + 1'b1;
+      end
+      CRC_LOAD: begin
+        sh <= {crc, 48'h0};
+        nbytes <= 4'd2;
       end
       default: ;
     endcase
@@ -102,20 +148,35 @@ module packetizer #(
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      pend <= 1'b0;
-    end else if (lfp_done) begin
-      pend <= 1'b1;
-      pend_seq <= lfp_seq;
-    end else if (take_lfp) begin
-      pend <= 1'b0;
+      lpend <= 1'b0;
+      spend <= 1'b0;
+    end else begin
+      if (lfp_done) begin
+        lpend <= 1'b1;
+        lpend_seq <= lfp_seq;
+      end else if (take_lfp) begin
+        lpend <= 1'b0;
+      end
+      if (sbp_done) begin
+        spend <= 1'b1;
+        spend_seq <= sbp_seq;
+      end else if (take_sbp) begin
+        spend <= 1'b0;
+      end
     end
   end
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       lfp_overruns <= '0;
-    end else if (lfp_done && pend && !take_lfp && lfp_overruns != '1) begin
-      lfp_overruns <= lfp_overruns + 1'b1;
+      sbp_overruns <= '0;
+    end else begin
+      if (lfp_done && lpend && !take_lfp && lfp_overruns != '1) begin
+        lfp_overruns <= lfp_overruns + 1'b1;
+      end
+      if (sbp_done && spend && !take_sbp && sbp_overruns != '1) begin
+        sbp_overruns <= sbp_overruns + 1'b1;
+      end
     end
   end
 

@@ -18,7 +18,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fpgaxon_sim import afe, dsp_ref, evaluate, network, task as task_mod  # noqa: E402
+from fpgaxon_sim import afe, dsp_ref, evaluate, network, packets, task as task_mod  # noqa: E402
 from fpgaxon_sim import extracellular  # noqa: E402
 from fpgaxon_sim.config import ChipConfig, SimConfig, to_dict  # noqa: E402
 
@@ -50,7 +50,9 @@ def main():
     log(f"network: {len(st)} spikes, mean rate {len(st) / len(pop['pos']) / sim.duration_s:.1f} Hz")
 
     ext = extracellular.synthesize(pop, st, sn, beta, tk, sim, chip.fs, rng)
-    codes, clipped = afe.digitize(ext["total_uv"], sim)
+    log(f"tissue: hash {ext['hash_rms_uv']:.1f} uV rms (>300 Hz), thermal+amp "
+        f"{ext['thermal_uv'].mean():.1f} uV rms, {len(ext['artifact_samp'])} motion artifacts")
+    codes, clipped = afe.digitize(afe.frontend(ext["total_uv"], sim, chip.fs), sim)
     log(f"AFE: {codes.shape[0]} ch x {codes.shape[1]} samples, clipped {clipped * 100:.3f}%")
 
     events, lfp, dbg = dsp_ref.run(codes, chip)
@@ -61,12 +63,13 @@ def main():
     log(f"wrote samples.hex ({n_rtl} frames) for the RTL testbench")
 
     stats = evaluate.detection_stats(events, ext, dbg["thr"], chip, sim, codes.shape[1])
-    dec = evaluate.decode_velocity(events, lfp, tk, chip)
+    dec = evaluate.decode_velocity(events, lfp, tk, chip, sbp_frames=dbg["sbp"])
 
     raw_bps = chip.n_ch * chip.fs * sim.adc_bits
-    up_bytes = len(events) * 8 + len(lfp) * (4 + 2 * chip.n_ch)
+    pb = packets.packet_bytes(chip.n_ch)
+    up_bytes = len(events) * pb["spike"] + len(lfp) * pb["lfp"] + len(dbg["sbp"]) * pb["sbp"]
     up_bps = up_bytes * 8 / sim.duration_s
-    spk_bps = len(events) * 8 * 8 / sim.duration_s
+    spk_bps = len(events) * pb["spike"] * 8 / sim.duration_s
     summary = dict(
         config=to_dict(sim, chip),
         n_neurons=int(len(pop["pos"])), n_spikes=int(len(st)),
@@ -79,6 +82,8 @@ def main():
         decoding={k: {kk: vv for kk, vv in v.items() if kk != "pred"}
                   for k, v in dec.items() if isinstance(v, dict)},
     )
+    sa = evaluate.sens_by_amplitude(stats)
+    summary["sensitivity_by_amplitude"] = {f">={a}uV": v for a, v in sa.items()}
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)
     np.savez_compressed(os.path.join(out, "dataset.npz"), codes=codes, events=events,
@@ -96,8 +101,9 @@ def main():
     print(f"\nmean sensitivity {summary['mean_sensitivity']:.3f}   mean FP {summary['mean_fp_hz']:.2f} Hz/ch")
     print(f"bandwidth: raw {raw_bps / 1e6:.2f} Mbit/s -> uplink {up_bps / 1e3:.1f} kbit/s "
           f"(x{raw_bps / up_bps:.0f} reduction; spikes alone {spk_bps / 1e3:.1f} kbit/s)")
-    for k in ("spikes", "spikes+lfp"):
-        print(f"decode velocity from {k:11s}: R2 vx={dec[k]['r2_vx']:.2f} vy={dec[k]['r2_vy']:.2f}")
+    print("sensitivity by unit amplitude: " + "  ".join(f">={a} uV {v:.3f}" for a, v in sa.items()))
+    for k in [k for k in dec if isinstance(dec[k], dict)]:
+        print(f"decode velocity from {k:15s}: R2 vx={dec[k]['r2_vx']:.2f} vy={dec[k]['r2_vy']:.2f}")
 
     if not args.no_plots:
         import plots

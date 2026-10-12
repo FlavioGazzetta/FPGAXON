@@ -18,6 +18,7 @@ module tb_core;
   logic [31:0] frame;
   logic [15:0] ev_ovf;
   logic [15:0] lfp_ovr;
+  logic [15:0] sbp_ovr;
   logic spike;
 
   string fin_name;
@@ -39,7 +40,7 @@ module tb_core;
   ) dut (
     .clk(clk),
     .rst_n(rst_n),
-    .thr_mult(8'd90),
+    .thr_mult(8'd107),
     .s_valid(s_valid),
     .s_ready(s_ready),
     .s_chan(s_chan),
@@ -50,6 +51,7 @@ module tb_core;
     .frame(frame),
     .ev_overflows(ev_ovf),
     .lfp_overruns(lfp_ovr),
+    .sbp_overruns(sbp_ovr),
     .spike_strobe(spike)
   );
 
@@ -102,8 +104,8 @@ module tb_core;
   initial begin
     wait (done);
     repeat (20000) @(posedge clk); // drain the FIFO and the last LFP frame
-    $display("tb_core: %0d samples (%0d frames), %0d spikes, %0d bytes out, ev_overflows=%0d lfp_overruns=%0d",
-             n_samples, frame, n_spikes, n_bytes, ev_ovf, lfp_ovr);
+    $display("tb_core: %0d samples (%0d frames), %0d spikes, %0d bytes out, ev_overflows=%0d lfp_overruns=%0d sbp_overruns=%0d",
+             n_samples, frame, n_spikes, n_bytes, ev_ovf, lfp_ovr, sbp_ovr);
     $fclose(fout);
     $finish;
   end

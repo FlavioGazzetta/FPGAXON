@@ -1,48 +1,110 @@
-"""Uplink packet format produced by rtl/link/packetizer.sv (big-endian fields).
+"""Uplink packet format produced by rtl/link/packetizer.sv + rtl/link/cobs_enc.sv.
 
-SPIKE (8 bytes):  A5 | 1c | ts[31:24] ts[23:16] ts[15:8] ts[7:0] | pk_hi pk_lo
-                  c = channel (4 bits), ts = frame index of threshold crossing,
-                  pk = signed peak (min) of spike-band signal in ADC codes.
-LFP (4+2N bytes): 5A | 20 | seq_hi seq_lo | N x (lfp_hi lfp_lo)
-                  seq = LFP frame counter (1 kHz), one int16 per channel.
+Payload (big-endian fields), followed by CRC-16/CCITT-FALSE of the payload:
+  SPIKE  01 | ch | ts[31:0] | peak[15:0]           ts = frame index of the crossing,
+                                                     peak = signed min of the spike band
+  LFP    02 | seq[15:0] | N x lfp[15:0]            500 S/s, one int16 per channel
+  SBP    03 | seq[15:0] | N x sbp[15:0]            100 S/s, spike-band power per channel
 
-The parser resynchronises on the sync+type pair. A production link would
-add a CRC and byte stuffing (e.g. COBS) - see docs/architecture.md.
+Each packet is COBS encoded and terminated by a single 00 byte, so a receiver
+that loses or corrupts bytes resynchronises at the next 00, and the CRC rejects
+damaged packets.
 """
 import numpy as np
 
-SPIKE_SYNC, SPIKE_TYPE = 0xA5, 0x10
-LFP_SYNC, LFP_TYPE = 0x5A, 0x20
+T_SPIKE, T_LFP, T_SBP = 0x01, 0x02, 0x03
 
 
-def spike_bytes(ts, ch, pk):
+def crc16(data, crc=0xFFFF):
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def cobs_encode(data):
+    out, run = bytearray(), bytearray()
+    for b in data:
+        if b == 0:
+            out += bytes([len(run) + 1]) + run
+            run = bytearray()
+        else:
+            run.append(b)
+            if len(run) == 254:
+                out += bytes([255]) + run
+                run = bytearray()
+    out += bytes([len(run) + 1]) + run
+    return bytes(out) + b"\x00"
+
+
+def cobs_decode(frame):
+    """frame without the trailing 00. Returns bytes or None if malformed."""
+    out, i = bytearray(), 0
+    while i < len(frame):
+        code = frame[i]
+        if code == 0 or i + code > len(frame):
+            return None
+        out += frame[i + 1:i + code]
+        i += code
+        if code < 255 and i < len(frame):
+            out.append(0)
+    return bytes(out)
+
+
+def frame_packet(payload):
+    c = crc16(payload)
+    return cobs_encode(bytes(payload) + bytes([c >> 8, c & 255]))
+
+
+def spike_packet(ts, ch, pk):
     pk &= 0xFFFF
-    return bytes([SPIKE_SYNC, SPIKE_TYPE | ch, (ts >> 24) & 255, (ts >> 16) & 255,
-                  (ts >> 8) & 255, ts & 255, pk >> 8, pk & 255])
+    return frame_packet(bytes([T_SPIKE, ch, (ts >> 24) & 255, (ts >> 16) & 255,
+                               (ts >> 8) & 255, ts & 255, pk >> 8, pk & 255]))
 
 
 def parse(data, n_ch):
-    """Returns (events (n,3) [ts,ch,pk] sorted, lfp dict seq->int16[n_ch], n_bad_bytes)."""
-    ev, lfp = [], {}
-    i, bad = 0, 0
-    L = 4 + 2 * n_ch
-    while i < len(data):
-        b0 = data[i]
-        if b0 == SPIKE_SYNC and i + 8 <= len(data) and (data[i + 1] & 0xF0) == SPIKE_TYPE:
-            ch = data[i + 1] & 0x0F
-            ts = int.from_bytes(data[i + 2:i + 6], "big")
-            pk = int.from_bytes(data[i + 6:i + 8], "big", signed=True)
-            ev.append((ts, ch, pk))
-            i += 8
-        elif b0 == LFP_SYNC and i + L <= len(data) and data[i + 1] == LFP_TYPE:
-            seq = int.from_bytes(data[i + 2:i + 4], "big")
-            v = np.frombuffer(bytes(data[i + 4:i + L]), dtype=">i2").astype(np.int16)
-            lfp[seq] = v
-            i += L
+    """Returns (events (n,3) [ts,ch,pk] sorted, lfp dict seq->int16[n_ch],
+    sbp dict seq->uint16[n_ch], stats dict(packets, crc_errors, bad_frames))."""
+    ev, lfp, sbp = [], {}, {}
+    st = dict(packets=0, crc_errors=0, bad_frames=0)
+    frames = bytes(data).split(b"\x00")
+    if frames and frames[-1] == b"":
+        frames = frames[:-1]
+    else:
+        frames = frames[:-1]            # trailing partial frame
+    L = 3 + 2 * n_ch
+    for fr in frames:
+        if not fr:
+            continue
+        p = cobs_decode(fr)
+        if p is None or len(p) < 3:
+            st["bad_frames"] += 1
+            continue
+        body, c = p[:-2], int.from_bytes(p[-2:], "big")
+        if crc16(body) != c:
+            st["crc_errors"] += 1
+            continue
+        t = body[0]
+        if t == T_SPIKE and len(body) == 8:
+            ev.append((int.from_bytes(body[2:6], "big"), body[1],
+                       int.from_bytes(body[6:8], "big", signed=True)))
+        elif t in (T_LFP, T_SBP) and len(body) == L:
+            seq = int.from_bytes(body[1:3], "big")
+            if t == T_LFP:
+                lfp[seq] = np.frombuffer(body[3:], dtype=">i2").astype(np.int16)
+            else:
+                sbp[seq] = np.frombuffer(body[3:], dtype=">u2").astype(np.uint16)
         else:
-            bad += 1
-            i += 1
+            st["bad_frames"] += 1
+            continue
+        st["packets"] += 1
     events = np.array(ev, np.int64).reshape(-1, 3)
     if len(events):
         events = events[np.lexsort((events[:, 1], events[:, 0]))]
-    return events, lfp, bad
+    return events, lfp, sbp, st
+
+
+def packet_bytes(n_ch):
+    """Typical on-air size of each packet type incl. CRC, COBS code and delimiter."""
+    return dict(spike=8 + 2 + 2, lfp=3 + 2 * n_ch + 2 + 2, sbp=3 + 2 * n_ch + 2 + 2)

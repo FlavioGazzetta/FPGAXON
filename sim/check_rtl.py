@@ -28,13 +28,16 @@ def main():
     n_frames = len(u) // chip.n_ch
     codes = u[: n_frames * chip.n_ch].view(np.int16).reshape(n_frames, chip.n_ch).T
 
-    ref_ev, ref_lfp, _ = dsp_ref.run(codes, chip)
+    ref_ev, ref_lfp, dbg = dsp_ref.run(codes, chip)
+    ref_sbp = dbg["sbp"]
     with open(args.rtl) as f:
         data = bytes(int(line, 16) for line in f if line.strip())
-    rtl_ev, rtl_lfp, bad = packets.parse(data, chip.n_ch)
+    rtl_ev, rtl_lfp, rtl_sbp, st = packets.parse(data, chip.n_ch)
+    bad = st["crc_errors"] + st["bad_frames"]
 
     ok = True
-    print(f"frames: {n_frames}   uplink bytes: {len(data)}   unparsed bytes: {bad}")
+    print(f"frames: {n_frames}   uplink bytes: {len(data)}   packets: {st['packets']}   "
+          f"CRC errors: {st['crc_errors']}   bad frames: {st['bad_frames']}")
     print(f"spike events: ref {len(ref_ev)}  rtl {len(rtl_ev)}")
     if len(ref_ev) != len(rtl_ev) or not np.array_equal(ref_ev, rtl_ev):
         ok = False
@@ -51,6 +54,10 @@ def main():
             ok = False
             s = diff[0]
             print(f"  MISMATCH in {len(diff)} LFP frames, first seq {s}: ref {ref_lfp[s]} rtl {rtl_lfp[s]}")
+    print(f"SBP frames:   ref {len(ref_sbp)}  rtl {len(rtl_sbp)}")
+    if set(ref_sbp) != set(rtl_sbp) or any(not np.array_equal(ref_sbp[k], rtl_sbp[k]) for k in ref_sbp):
+        ok = False
+        print("  MISMATCH in SBP frames")
     if bad:
         ok = False
     print("RESULT:", "PASS - RTL is bit-exact with the Python chip model" if ok else "FAIL")

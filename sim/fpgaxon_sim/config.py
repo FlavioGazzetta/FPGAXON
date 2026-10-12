@@ -13,11 +13,13 @@ class ChipConfig:
     fs: int = 20_000        # sample rate per channel [Hz]
     k_hp: int = 4           # spike-band high-pass: 2x first-order, a = 1 - 2^-k_hp (~200 Hz each)
     k_lp: int = 6           # LFP low-pass: a = 1 - 2^-k_lp (~50 Hz)
-    k_noise: int = 10       # noise estimator time constant: 2^k_noise samples (~51 ms)
-    thr_mult: int = 90      # threshold = thr_mult/16 * mean|x|; 90/16 = 5.625 ~= 4.5 sigma
+    k_noise: int = 8        # median tracker step = estimate * 2^-k_noise (~13 ms time constant)
+    thr_mult: int = 107     # threshold = thr_mult/16 * median|hp| = 6.69 x median = 4.5 sigma
+    sbp_dec: int = 200      # spike-band power bin [frames] (10 ms -> 100 Hz)
+    sbp_sh: int = 3         # SBP output = sum|hp| over the bin >> sbp_sh
     win: int = 20           # peak-search / dead-time window [samples] (1 ms)
     warmup: int = 4096      # frames before detection is armed (~205 ms)
-    lfp_dec: int = 20       # LFP decimation: 20 kHz -> 1 kHz
+    lfp_dec: int = 40       # LFP decimation: 20 kHz -> 500 Hz (LFP band is < 200 Hz)
     fifo_depth: int = 64    # spike-event FIFO depth
 
     @property
@@ -43,25 +45,58 @@ class SimConfig:
     neighborhood_um: float = 180.0   # radius of that neighbourhood
     min_dist_um: float = 15.0        # no cell bodies inside the shank
     frac_exc: float = 0.8            # pyramidal (RS) vs fast-spiking interneurons
+    frac_ib: float = 0.35            # share of pyramidal cells that are intrinsically bursting (L5)
+    lead_ms: tuple = (100.0, 150.0)  # activity leads the velocity it encodes (Wu 2006: optimum 140-150 ms)
 
-    # --- Extracellular field: amp(r) = amp0 / (1 + (r/r0)^2) ---
-    amp0_uv: float = 350.0
+    # --- Extracellular field: amp(r) = A0 / (1 + (r/r0)^2)^(falloff/2) ---
+    # A0 is drawn per cell (lognormal); the median gives ~60 uV at 50 um (Buzsaki 2004)
+    amp0_uv: float = 182.0
+    amp0_sigma: float = 0.5          # lognormal spread of A0 across cells
     r0_um: float = 35.0
+    falloff: float = 2.0
+    widen: float = 0.6               # waveform width grows by this factor ...
+    widen_um: float = 150.0          # ... at this distance from the soma
+    min_amp_uv: float = 1.0          # ignore simulated cells below this on a channel
 
-    # --- Noise / LFP (microvolts, input referred) ---
-    hash_uv: float = 6.0             # distant-neuron "hash", 300-5000 Hz
-    thermal_uv: float = 3.0          # electrode + amplifier white noise
+    # --- Distant cells ("hash"): shot noise of shells beyond the neighbourhood ---
+    far_r_max_um: float = 1000.0
+    far_shells: int = 10
+    far_density_mm3: float = 50000.0
+    far_rate_hz: float = 2.5          # mean rate of distant cells; gives ~10 uV hash (Lempka 2011)
+    far_speed_mod: float = 0.6       # rate modulation with hand speed
+    far_dir_mod: float = 0.3         # ... with velocity along the site's preferred direction
+    far_beta_mod: float = 0.2        # ... with the beta rhythm
+    far_pd_clust_um: float = 400.0   # PD clustering length scale
+
+    # --- Spike amplitude dynamics ---
+    burst_depl: float = 0.2          # amplitude loss per spike within a burst
+    burst_tau_ms: float = 20.0       # recovery time constant
+    resp_um: float = 5.0             # micromotion: respiration
+    resp_hz: float = 0.25
+    heart_um: float = 2.0            # heartbeat pulsation
+    heart_hz: float = 1.2
+    drift_um_per_min: float = 5.0    # slow drift (random walk, rms after 1 min)
+
+    # --- Noise, LFP, artifacts (microvolts, input referred) ---
+    electrode_kohm: tuple = (100.0, 500.0)   # |Z| at 1 kHz, uniform across channels
+    re_frac: float = 1.0             # Johnson noise of |Z|: 300 kOhm -> 6.2 uV (Lempka 2011 measured ~6 uV)
+    amp_noise_uv: float = 2.4        # amplifier input-referred noise
     beta_uv: float = 40.0            # 15-25 Hz beta, suppressed during movement
     pink_uv: float = 30.0            # 1/f background
     mrp_uv: float = 60.0             # movement-related potential
     gamma_uv: float = 4.0            # 70-150 Hz, scales with local firing
     mains_hz: float = 50.0
     mains_uv: float = 3.0
-    offset_uv: float = 50.0          # residual electrode DC offset (+/-)
+    offset_uv: float = 20000.0       # electrode DC offset (+/-), blocked by the AFE high-pass
+    artifact_rate_hz: float = 0.1    # common-mode motion artifacts
+    artifact_uv: float = 2000.0
+    artifact_mismatch: float = 0.1   # per-channel gain spread of the artifact
 
     # --- Analog front end / ADC ---
     lsb_uv: float = 0.195            # 16-bit ADC, input referred
     adc_bits: int = 16
+    afe_fl_hz: float = 1.0           # amplifier high-pass (AC coupling)
+    afe_fh_hz: float = 7500.0        # amplifier low-pass / anti-alias
 
 
 def to_dict(*cfgs):

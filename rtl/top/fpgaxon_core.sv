@@ -3,10 +3,12 @@ module fpgaxon_core #(
   parameter int CH_W = 4,
   parameter int K_HP = 4,
   parameter int K_LP = 6,
-  parameter int K_N = 10,
+  parameter int K_N = 8,
   parameter int WIN = 20,
   parameter int WARMUP = 4096,
-  parameter int LFP_DEC = 20,
+  parameter int LFP_DEC = 40,
+  parameter int SBP_DEC = 200,
+  parameter int SBP_SH = 3,
   parameter int FIFO_DEPTH = 64
 )(
 
@@ -19,13 +21,14 @@ module fpgaxon_core #(
   input logic [CH_W-1:0] s_chan,
   input logic [15:0] s_data,
 
-  output logic m_valid,
+  output logic m_valid, // COBS-framed byte stream, packets end with 00
   output logic [7:0] m_data,
   input logic m_ready,
 
   output logic [31:0] frame,
   output logic [15:0] ev_overflows,
   output logic [15:0] lfp_overruns,
+  output logic [15:0] sbp_overruns,
   output logic spike_strobe // one clock per detected spike
 
 );
@@ -39,6 +42,16 @@ module fpgaxon_core #(
   logic [15:0] lfp_wdata;
   logic lfp_done;
   logic [15:0] lfp_seq;
+  logic sbp_we;
+  logic [CH_W:0] sbp_waddr;
+  logic [15:0] sbp_wdata;
+  logic sbp_done;
+  logic [15:0] sbp_seq;
+
+  logic p_valid;
+  logic p_ready;
+  logic [7:0] p_data;
+  logic p_last;
 
   logic fifo_empty;
   logic fifo_full;
@@ -48,6 +61,9 @@ module fpgaxon_core #(
   logic [15:0] lfp_mem [2*N_CH]; // two banks -> the DSP fills one while the packetizer reads the other
   logic [15:0] lfp_rdata;
   logic [CH_W:0] lfp_raddr;
+  logic [15:0] sbp_mem [2*N_CH];
+  logic [15:0] sbp_rdata;
+  logic [CH_W:0] sbp_raddr;
 
   assign spike_strobe = ev_valid;
 
@@ -59,7 +75,9 @@ module fpgaxon_core #(
     .K_N(K_N),
     .WIN(WIN),
     .WARMUP(WARMUP),
-    .LFP_DEC(LFP_DEC)
+    .LFP_DEC(LFP_DEC),
+    .SBP_DEC(SBP_DEC),
+    .SBP_SH(SBP_SH)
   ) dsp (
     .clk(clk),
     .rst_n(rst_n),
@@ -77,6 +95,11 @@ module fpgaxon_core #(
     .lfp_wdata(lfp_wdata),
     .lfp_done(lfp_done),
     .lfp_seq_done(lfp_seq),
+    .sbp_we(sbp_we),
+    .sbp_waddr(sbp_waddr),
+    .sbp_wdata(sbp_wdata),
+    .sbp_done(sbp_done),
+    .sbp_seq_done(sbp_seq),
     .frame(frame)
   );
 
@@ -102,6 +125,13 @@ module fpgaxon_core #(
     lfp_rdata <= lfp_mem[lfp_raddr];
   end
 
+  always_ff @(posedge clk) begin
+    if (sbp_we) begin
+      sbp_mem[sbp_waddr] <= sbp_wdata;
+    end
+    sbp_rdata <= sbp_mem[sbp_raddr];
+  end
+
   packetizer #(
     .N_CH(N_CH),
     .CH_W(CH_W)
@@ -115,10 +145,30 @@ module fpgaxon_core #(
     .lfp_seq(lfp_seq),
     .lfp_raddr(lfp_raddr),
     .lfp_rdata(lfp_rdata),
+    .sbp_done(sbp_done),
+    .sbp_seq(sbp_seq),
+    .sbp_raddr(sbp_raddr),
+    .sbp_rdata(sbp_rdata),
+    .m_valid(p_valid),
+    .m_data(p_data),
+    .m_last(p_last),
+    .m_ready(p_ready),
+    .lfp_overruns(lfp_overruns),
+    .sbp_overruns(sbp_overruns)
+  );
+
+  cobs_enc #(
+    .BUF_DEPTH(64)
+  ) cobs (
+    .clk(clk),
+    .rst_n(rst_n),
+    .s_valid(p_valid),
+    .s_ready(p_ready),
+    .s_data(p_data),
+    .s_last(p_last),
     .m_valid(m_valid),
     .m_data(m_data),
-    .m_ready(m_ready),
-    .lfp_overruns(lfp_overruns)
+    .m_ready(m_ready)
   );
 
 endmodule

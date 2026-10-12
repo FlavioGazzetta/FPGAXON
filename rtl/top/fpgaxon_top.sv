@@ -31,6 +31,7 @@ module fpgaxon_top (
   logic [31:0] frame;
   logic [15:0] ev_ovf;
   logic [15:0] lfp_ovr;
+  logic [15:0] sbp_ovr;
   logic spike;
 
   logic [19:0] spike_led = '0; // ~87 ms flash at 12 MHz
@@ -70,7 +71,7 @@ module fpgaxon_top (
   ) core (
     .clk(clk),
     .rst_n(rst_n),
-    .thr_mult(8'd90), // 5.625 * mean |x| -> ~4.5 sigma
+    .thr_mult(8'd107), // 6.69 * median |hp| -> 4.5 sigma
     .s_valid(smp_valid),
     .s_ready(smp_ready),
     .s_chan(smp_chan),
@@ -81,6 +82,7 @@ module fpgaxon_top (
     .frame(frame),
     .ev_overflows(ev_ovf),
     .lfp_overruns(lfp_ovr),
+    .sbp_overruns(sbp_ovr),
     .spike_strobe(spike)
   );
 

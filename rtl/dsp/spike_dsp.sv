@@ -3,15 +3,17 @@ module spike_dsp #(
   parameter int CH_W = 4,
   parameter int K_HP = 4, // high-pass pole at 1 - 2^-K_HP -> ~205 Hz per stage at 20 kS/s
   parameter int K_LP = 6, // LFP low-pass pole at 1 - 2^-K_LP -> ~50 Hz
-  parameter int K_N = 10, // noise estimate averages over 2^K_N samples -> 51 ms
+  parameter int K_N = 8, // median tracker step = estimate * 2^-K_N -> ~13 ms time constant
   parameter int WIN = 20, // peak search after a crossing, also the dead time -> 1 ms
   parameter int WARMUP = 4096, // frames before detection is armed, lets the noise estimate settle
-  parameter int LFP_DEC = 20 // 20 kS/s -> 1 kS/s
+  parameter int LFP_DEC = 40, // 20 kS/s -> 500 S/s
+  parameter int SBP_DEC = 200, // spike-band power bin -> 10 ms
+  parameter int SBP_SH = 3 // SBP output = sum |hp| over the bin >> SBP_SH, saturated to 16 bits
 )(
 
   input logic clk,
   input logic rst_n,
-  input logic [7:0] thr_mult, // Q4.4 -> threshold = thr_mult/16 * mean |hp|
+  input logic [7:0] thr_mult, // Q4.4 -> threshold = thr_mult/16 * median |hp|
 
   input logic s_valid,
   output logic s_ready,
@@ -29,17 +31,25 @@ module spike_dsp #(
   output logic lfp_done, // the last channel of an LFP frame has been written
   output logic [15:0] lfp_seq_done,
 
+  output logic sbp_we,
+  output logic [CH_W:0] sbp_waddr, // {bank, chan}
+  output logic [15:0] sbp_wdata,
+  output logic sbp_done,
+  output logic [15:0] sbp_seq_done,
+
   output logic [31:0] frame
 
 );
 
   localparam int X_W = 16;
   localparam int Y_W = 24;
-  localparam int NA_W = 27;
+  localparam int NM_W = 22; // median of |hp| in Q4
   localparam int CNT_W = 6;
-  localparam int ST_W = 3*X_W + 3*Y_W + NA_W + CNT_W; // {x1p, y1, h1p, y2, lp, na, cnt, pk} -> 153 bits
-  localparam int THR_W = NA_W - K_N + 8 - 4;
+  localparam int SB_W = 24;
+  localparam int ST_W = 3*X_W + 3*Y_W + NM_W + CNT_W + SB_W; // {x1p, y1, h1p, y2, lp, nm, cnt, pk, sb} -> 172 bits
+  localparam int THR_W = NM_W; // (nm * thr_mult) >> 8
   localparam int DEC_W = $clog2(LFP_DEC);
+  localparam int SDEC_W = $clog2(SBP_DEC);
   localparam logic [CNT_W-1:0] WIN_C = CNT_W'(WIN);
 
   typedef enum logic [2:0] {INIT, IDLE, READ, HP1, HP2, DETECT} state_t;
@@ -57,9 +67,10 @@ module spike_dsp #(
   logic signed [X_W-1:0] h1p;
   logic signed [Y_W-1:0] y2;
   logic signed [Y_W-1:0] lp;
-  logic [NA_W-1:0] na;
+  logic [NM_W-1:0] nm;
   logic [CNT_W-1:0] cnt;
   logic signed [X_W-1:0] pk;
+  logic [SB_W-1:0] sb;
 
   logic signed [X_W-1:0] x_r;
   logic [CH_W-1:0] ch_r;
@@ -70,16 +81,23 @@ module spike_dsp #(
   logic signed [X_W-1:0] hp_r;
   logic [THR_W-1:0] thr_r;
   logic [DEC_W-1:0] dec_cnt;
+  logic [SDEC_W-1:0] sdec_cnt;
   logic [15:0] lfp_seq;
+  logic [15:0] sbp_seq;
 
   logic signed [Y_W-1:0] y1n;
   logic signed [X_W-1:0] h1;
   logic signed [Y_W-1:0] lpn;
   logic signed [Y_W-1:0] y2n;
   logic signed [X_W-1:0] hp;
-  logic [NA_W-K_N+7:0] thr_full;
+  logic [NM_W+7:0] thr_full;
   logic [16:0] ahp;
-  logic [NA_W-1:0] nan;
+  logic [NM_W-1:0] step;
+  logic [NM_W-1:0] nmn;
+  logic up;
+  logic [SB_W-1:0] sbn;
+  logic [SB_W-SBP_SH-1:0] sb_sh;
+  logic [15:0] sbp;
   logic signed [THR_W:0] hp_ext;
   logic signed [THR_W:0] neg_thr;
   logic signed [X_W-1:0] lfp;
@@ -89,12 +107,14 @@ module spike_dsp #(
   logic emit;
   logic last_ch;
   logic dec_frame;
+  logic sbp_frame;
   logic signed [X_W-1:0] pk_n;
   logic [CNT_W-1:0] cnt_n;
 
   assign s_ready = state == IDLE;
   assign last_ch = ch_r == CH_W'(N_CH-1);
   assign dec_frame = dec_cnt == DEC_W'(LFP_DEC-1);
+  assign sbp_frame = sdec_cnt == SDEC_W'(SBP_DEC-1);
   assign armed = frame >= WARMUP;
 
   always_ff @(posedge clk) begin
@@ -119,8 +139,8 @@ module spike_dsp #(
   end
 
   assign st_we = state == INIT || state == DETECT;
-  assign wr_word = state == INIT ? '0 : {x_r, y1n_r, h1_r, y2n_r, lpn_r, nan, cnt_n, pk_n};
-  assign {x1p, y1, h1p, y2, lp, na, cnt, pk} = rd_word;
+  assign wr_word = state == INIT ? '0 : {x_r, y1n_r, h1_r, y2n_r, lpn_r, nmn, cnt_n, pk_n, sbp_frame ? SB_W'(0) : sbn};
+  assign {x1p, y1, h1p, y2, lp, nm, cnt, pk, sb} = rd_word;
 
   always_ff @(posedge clk) begin
     if (st_we) begin
@@ -165,7 +185,7 @@ module spike_dsp #(
   end
 
   assign y2n = y2 - (y2 >>> K_HP) + Y_W'(h1_r) - Y_W'(h1p);
-  assign thr_full = na[NA_W-1:K_N] * thr_mult; // uses the noise estimate before this sample
+  assign thr_full = nm * thr_mult; // uses the noise estimate before this sample
 
   sat #(
     .IN_W(Y_W),
@@ -179,12 +199,21 @@ module spike_dsp #(
     if (state == HP2) begin
       y2n_r <= y2n;
       hp_r <= hp;
-      thr_r <= thr_full[NA_W-K_N+7:4];
+      thr_r <= thr_full[NM_W+7:8];
     end
   end
 
+  // median tracker: step towards |hp| by a fraction of the estimate -> converges to median |hp|
   assign ahp = hp_r[X_W-1] ? 17'(-$signed({hp_r[X_W-1], hp_r})) : {1'b0, hp_r};
-  assign nan = na + NA_W'(ahp) - (na >> K_N);
+  assign step = (nm >> K_N) == '0 ? NM_W'(1) : nm >> K_N;
+  assign up = {ahp, 4'b0} > 21'(nm);
+  assign nmn = up ? nm + step : nm - ((step > nm) ? nm : step);
+
+  // spike-band power: sum of |hp| over the bin
+  assign sbn = sb + SB_W'(ahp);
+  assign sb_sh = sbn[SB_W-1:SBP_SH];
+  assign sbp = (sb_sh > (SB_W-SBP_SH)'(16'hFFFF)) ? 16'hFFFF : sb_sh[15:0];
+
   assign hp_ext = (THR_W+1)'(hp_r);
   assign neg_thr = -$signed({1'b0, thr_r});
   assign idle = cnt == '0;
@@ -204,8 +233,12 @@ module spike_dsp #(
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       ev_valid <= 1'b0;
+      lfp_we <= 1'b0;
+      sbp_we <= 1'b0;
     end else begin
       ev_valid <= state == DETECT && emit;
+      lfp_we <= state == DETECT && dec_frame;
+      sbp_we <= state == DETECT && sbp_frame;
     end
   end
 
@@ -215,20 +248,13 @@ module spike_dsp #(
       ev_chan <= ch_r;
       ev_peak <= pk_n;
     end
-  end
-
-  always_ff @(posedge clk) begin
-    if (!rst_n) begin
-      lfp_we <= 1'b0;
-    end else begin
-      lfp_we <= state == DETECT && dec_frame;
-    end
-  end
-
-  always_ff @(posedge clk) begin
     if (state == DETECT && dec_frame) begin
       lfp_waddr <= {lfp_seq[0], ch_r};
       lfp_wdata <= lfp;
+    end
+    if (state == DETECT && sbp_frame) begin
+      sbp_waddr <= {sbp_seq[0], ch_r};
+      sbp_wdata <= sbp;
     end
   end
 
@@ -236,18 +262,29 @@ module spike_dsp #(
     if (!rst_n) begin
       frame <= '0;
       dec_cnt <= '0;
+      sdec_cnt <= '0;
       lfp_seq <= '0;
       lfp_seq_done <= '0;
       lfp_done <= 1'b0;
+      sbp_seq <= '0;
+      sbp_seq_done <= '0;
+      sbp_done <= 1'b0;
     end else begin
       lfp_done <= 1'b0;
+      sbp_done <= 1'b0;
       if (state == DETECT && last_ch) begin // frame ends with its last channel
         frame <= frame + 1'b1;
         dec_cnt <= dec_frame ? '0 : dec_cnt + 1'b1;
+        sdec_cnt <= sbp_frame ? '0 : sdec_cnt + 1'b1;
         if (dec_frame) begin
           lfp_done <= 1'b1;
           lfp_seq_done <= lfp_seq;
           lfp_seq <= lfp_seq + 1'b1;
+        end
+        if (sbp_frame) begin
+          sbp_done <= 1'b1;
+          sbp_seq_done <= sbp_seq;
+          sbp_seq <= sbp_seq + 1'b1;
         end
       end
     end

@@ -4,7 +4,7 @@ VERILATOR ?= verilator
 OUT       := out
 BUILD     := syn/build
 
-CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/top/fpgaxon_core.sv
+CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/top/fpgaxon_core.sv
 TOP_RTL   := $(CORE_RTL) rtl/afe/afe_spi_master.sv rtl/link/uart_tx.sv rtl/top/fpgaxon_top.sv
 
 VFLAGS    := -sv --timing --timescale 1ns/1ps --assert -Wno-fatal -Wno-MULTITOP
