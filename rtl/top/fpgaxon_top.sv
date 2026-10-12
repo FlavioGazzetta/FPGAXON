@@ -24,6 +24,9 @@ module fpgaxon_top (
   logic [CH_W-1:0] smp_chan;
   logic [15:0] smp_data;
   logic [15:0] afe_dropped;
+  logic afe_ready;
+  logic afe_id_ok;
+  logic [7:0] afe_chip_id;
 
   logic b_valid;
   logic b_ready;
@@ -62,7 +65,10 @@ module fpgaxon_top (
     .m_ready(smp_ready),
     .m_chan(smp_chan),
     .m_data(smp_data),
-    .dropped(afe_dropped)
+    .dropped(afe_dropped),
+    .init_done(afe_ready),
+    .id_ok(afe_id_ok),
+    .chip_id(afe_chip_id)
   );
 
   fpgaxon_core #(
@@ -106,6 +112,6 @@ module fpgaxon_top (
   end
 
   assign led_r_n = spike_led == '0;
-  assign led_g_n = !frame[14]; // ~0.7 Hz at 20 kHz frames
+  assign led_g_n = !(afe_id_ok && frame[14]); // ~0.7 Hz heartbeat, only once the RHD2000 answered "INTAN"
 
 endmodule
