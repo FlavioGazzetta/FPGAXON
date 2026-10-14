@@ -5,6 +5,9 @@ Every operation here is integer arithmetic with the same widths, shifts
 the RTL. tb/tb_core.sv output must match this model byte-for-byte after
 packet parsing (see check_rtl.py).
 
+Optional common-average reference first (chip.car, rtl/dsp/car.sv):
+    x = sat16(x - (sum_ch x >> log2(N_CH)))
+
 Per channel, per sample x (int16):
     y1  = y1 - (y1 >> K_HP) + x  - x1p          # 1st-order high-pass
     h1  = sat16(y1)
@@ -35,13 +38,23 @@ def sat16(v):
     return np.clip(v, -32768, 32767)
 
 
+def car(codes):
+    """rtl/dsp/car.sv: x - (sum over channels >> log2(N)), saturated. N must be a power of 2."""
+    n_ch = codes.shape[0]
+    L = n_ch.bit_length() - 1
+    assert 1 << L == n_ch, "CAR needs a power-of-two channel count"
+    X = codes.astype(np.int64)
+    mean = X.sum(0) >> L
+    return sat16(X - mean[None, :]).astype(np.int16)
+
+
 def run(codes, chip):
     """codes: (n_ch, n_frames) int16. Returns (events, lfp_frames, debug)
     events: int64 array (n_ev, 3) of [ts, ch, peak], sorted by (ts, ch)
     lfp_frames: dict seq -> int16 array (n_ch,)
     debug: hp, thr per sample and sbp: dict seq -> uint16 array (n_ch,)"""
     n_ch, n_frames = codes.shape
-    X = codes.astype(np.int64)
+    X = (car(codes) if chip.car else codes).astype(np.int64)
     z = lambda: np.zeros(n_ch, np.int64)
     x1p, y1, h1p, y2, lp, nm, cnt, pk, sb = z(), z(), z(), z(), z(), z(), z(), z(), z()
     K_HP, K_LP, K_N = chip.k_hp, chip.k_lp, chip.k_noise

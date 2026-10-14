@@ -19,6 +19,8 @@ module tb_core;
   logic [15:0] ev_ovf;
   logic [15:0] lfp_ovr;
   logic [15:0] sbp_ovr;
+  logic [15:0] car_ovr;
+  logic car_en;
   logic spike;
 
   string fin_name;
@@ -41,6 +43,7 @@ module tb_core;
     .clk(clk),
     .rst_n(rst_n),
     .thr_mult(8'd107),
+    .car_en(car_en),
     .s_valid(s_valid),
     .s_ready(s_ready),
     .s_chan(s_chan),
@@ -52,6 +55,7 @@ module tb_core;
     .ev_overflows(ev_ovf),
     .lfp_overruns(lfp_ovr),
     .sbp_overruns(sbp_ovr),
+    .car_overruns(car_ovr),
     .spike_strobe(spike)
   );
 
@@ -59,6 +63,7 @@ module tb_core;
     if (!$value$plusargs("samples=%s", fin_name)) fin_name = "out/samples.hex";
     if (!$value$plusargs("out=%s", fout_name)) fout_name = "out/rtl_out.hex";
     stall = $test$plusargs("stall");
+    car_en = !$test$plusargs("nocar");
     if ($test$plusargs("vcd")) begin
       $dumpfile("tb_core.vcd");
       $dumpvars(0, tb_core);
@@ -104,8 +109,8 @@ module tb_core;
   initial begin
     wait (done);
     repeat (20000) @(posedge clk); // drain the FIFO and the last LFP frame
-    $display("tb_core: %0d samples (%0d frames), %0d spikes, %0d bytes out, ev_overflows=%0d lfp_overruns=%0d sbp_overruns=%0d",
-             n_samples, frame, n_spikes, n_bytes, ev_ovf, lfp_ovr, sbp_ovr);
+    $display("tb_core: %0d samples (%0d frames), %0d spikes, %0d bytes out, ev_overflows=%0d lfp_overruns=%0d sbp_overruns=%0d car_overruns=%0d",
+             n_samples, frame, n_spikes, n_bytes, ev_ovf, lfp_ovr, sbp_ovr, car_ovr);
     $fclose(fout);
     $finish;
   end

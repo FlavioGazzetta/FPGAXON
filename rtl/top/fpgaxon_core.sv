@@ -15,6 +15,7 @@ module fpgaxon_core #(
   input logic clk,
   input logic rst_n,
   input logic [7:0] thr_mult,
+  input logic car_en, // common-average reference
 
   input logic s_valid,
   output logic s_ready,
@@ -29,6 +30,7 @@ module fpgaxon_core #(
   output logic [15:0] ev_overflows,
   output logic [15:0] lfp_overruns,
   output logic [15:0] sbp_overruns,
+  output logic [15:0] car_overruns,
   output logic spike_strobe // one clock per detected spike
 
 );
@@ -47,6 +49,11 @@ module fpgaxon_core #(
   logic [15:0] sbp_wdata;
   logic sbp_done;
   logic [15:0] sbp_seq;
+
+  logic c_valid;
+  logic c_ready;
+  logic [CH_W-1:0] c_chan;
+  logic [15:0] c_data;
 
   logic p_valid;
   logic p_ready;
@@ -67,6 +74,24 @@ module fpgaxon_core #(
 
   assign spike_strobe = ev_valid;
 
+  car #(
+    .N_CH(N_CH),
+    .CH_W(CH_W)
+  ) car_i (
+    .clk(clk),
+    .rst_n(rst_n),
+    .en(car_en),
+    .s_valid(s_valid),
+    .s_ready(s_ready),
+    .s_chan(s_chan),
+    .s_data(s_data),
+    .m_valid(c_valid),
+    .m_ready(c_ready),
+    .m_chan(c_chan),
+    .m_data(c_data),
+    .overruns(car_overruns)
+  );
+
   spike_dsp #(
     .N_CH(N_CH),
     .CH_W(CH_W),
@@ -82,10 +107,10 @@ module fpgaxon_core #(
     .clk(clk),
     .rst_n(rst_n),
     .thr_mult(thr_mult),
-    .s_valid(s_valid),
-    .s_ready(s_ready),
-    .s_chan(s_chan),
-    .s_data(s_data),
+    .s_valid(c_valid),
+    .s_ready(c_ready),
+    .s_chan(c_chan),
+    .s_data(c_data),
     .ev_valid(ev_valid),
     .ev_ts(ev_ts),
     .ev_chan(ev_chan),

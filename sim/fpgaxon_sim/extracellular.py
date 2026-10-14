@@ -254,8 +254,10 @@ def synthesize(pop, spikes_t, spikes_n, beta, task, cfg, fs, rng):
         art[t0:t0 + L] += w[:L]
     art_gain = rng.uniform(1 - cfg.artifact_mismatch, 1 + cfg.artifact_mismatch, n_ch)[:, None]
 
+    common = _bandnoise(n, fs, 10.0, 7000.0, cfg.common_uv, rng)   # reference / EMG, same on all channels
+
     total = (spikes_uv + lfp + hash_ + thermal + cfg.mains_uv * mains[None, :] + offset
-             + art_gain * art[None, :])
+             + art_gain * (art + common)[None, :])
     hp_band = signal.butter(2, 300.0, "highpass", fs=fs, output="sos")
     hash_rms = float(np.mean(signal.sosfilt(hp_band, hash_, axis=1).std(1)))
     return dict(total_uv=total, spikes_uv=spikes_uv, lfp_uv=lfp, noise_uv=hash_ + thermal,

@@ -21,6 +21,7 @@ class ChipConfig:
     warmup: int = 4096      # frames before detection is armed (~205 ms)
     lfp_dec: int = 40       # LFP decimation: 20 kHz -> 500 Hz (LFP band is < 200 Hz)
     fifo_depth: int = 64    # spike-event FIFO depth
+    car: bool = True        # common-average reference before filtering
 
     @property
     def lfp_fs(self) -> float:
@@ -62,7 +63,7 @@ class SimConfig:
     far_r_max_um: float = 1000.0
     far_shells: int = 10
     far_density_mm3: float = 50000.0
-    far_rate_hz: float = 2.5          # mean rate of distant cells; gives ~10 uV hash (Lempka 2011)
+    far_rate_hz: float = 2.0          # mean rate of distant cells; with thermal + common noise ~12 uV total (Lempka 2011)
     far_speed_mod: float = 0.6       # rate modulation with hand speed
     far_dir_mod: float = 0.3         # ... with velocity along the site's preferred direction
     far_beta_mod: float = 0.2        # ... with the beta rhythm
@@ -81,6 +82,7 @@ class SimConfig:
     electrode_kohm: tuple = (100.0, 500.0)   # |Z| at 1 kHz, uniform across channels
     re_frac: float = 1.0             # Johnson noise of |Z|: 300 kOhm -> 6.2 uV (Lempka 2011 measured ~6 uV)
     amp_noise_uv: float = 2.4        # amplifier input-referred noise
+    common_uv: float = 5.0           # noise shared by all channels (reference electrode, EMG pickup)
     beta_uv: float = 40.0            # 15-25 Hz beta, suppressed during movement
     pink_uv: float = 30.0            # 1/f background
     mrp_uv: float = 60.0             # movement-related potential

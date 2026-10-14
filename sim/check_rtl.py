@@ -20,8 +20,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--samples", default=os.path.join(root, "out", "samples.hex"))
     ap.add_argument("--rtl", default=os.path.join(root, "out", "rtl_out.hex"))
+    ap.add_argument("--nocar", action="store_true", help="RTL ran with car_en = 0")
     args = ap.parse_args()
-    chip = ChipConfig()
+    chip = ChipConfig(car=not args.nocar)
 
     with open(args.samples) as f:
         u = np.array([int(line, 16) for line in f if line.strip()], np.uint16)

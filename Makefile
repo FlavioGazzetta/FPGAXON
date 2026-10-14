@@ -4,7 +4,7 @@ VERILATOR ?= verilator
 OUT       := out
 BUILD     := syn/build
 
-CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/top/fpgaxon_core.sv
+CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/car.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/top/fpgaxon_core.sv
 TOP_RTL   := $(CORE_RTL) rtl/afe/afe_spi_master.sv rtl/link/uart_tx.sv rtl/top/fpgaxon_top.sv
 
 VFLAGS    := -sv --timing --timescale 1ns/1ps --assert -Wno-fatal -Wno-MULTITOP
@@ -33,7 +33,7 @@ rtl: $(OUT)/obj_tb_core/tb_core $(OUT)/samples.hex
 	$(OUT)/obj_tb_core/tb_core +samples=$(OUT)/samples.hex +out=$(OUT)/rtl_out.hex $(PLUSARGS)
 
 check: rtl
-	$(PY) sim/check_rtl.py --samples $(OUT)/samples.hex --rtl $(OUT)/rtl_out.hex
+	$(PY) sim/check_rtl.py --samples $(OUT)/samples.hex --rtl $(OUT)/rtl_out.hex $(if $(findstring nocar,$(PLUSARGS)),--nocar,)
 
 spi:
 	$(call vbuild,tb_afe_spi,tb/tb_afe_spi.sv rtl/afe/afe_spi_master.sv)
