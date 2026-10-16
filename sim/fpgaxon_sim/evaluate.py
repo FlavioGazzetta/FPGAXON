@@ -180,7 +180,9 @@ def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_fr
         pred = kalman_run(Fn, A, W, H, Q, lead, np.array([0.0, 0.0, 1.0]))
         te = slice(n_tr, n_bins)
         r2 = 1 - ((Y[te] - pred[te]) ** 2).sum(0) / ((Y[te] - Y[te].mean(0)) ** 2).sum(0)
-        results["kalman:" + name] = dict(r2_vx=float(r2[0]), r2_vy=float(r2[1]), pred=pred)
+        results["kalman:" + name] = dict(r2_vx=float(r2[0]), r2_vy=float(r2[1]), pred=pred,
+                                         model=dict(A=A, W=W, H=H, Q=Q, mu=mu, sd=sd, lead=lead,
+                                                    bin_s=bin_s))
     results["Y"] = Y
     results["t"] = np.arange(n_bins) * bin_s
     results["test_start_s"] = n_tr * bin_s

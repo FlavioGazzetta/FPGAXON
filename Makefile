@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check test spi uart synth blender clean
+.PHONY: all lint sim rtl check test spi uart host synth blender clean
 
 all: lint test synth blender
 
@@ -43,7 +43,11 @@ uart:
 	$(call vbuild,tb_uart_tx,tb/tb_uart_tx.sv rtl/link/uart_tx.sv)
 	$(OUT)/obj_tb_uart_tx/tb_uart_tx
 
-test: check spi uart
+host: check
+	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
+	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
+
+test: check spi uart host
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)

@@ -79,7 +79,7 @@ def main():
         mean_fp_hz=float(np.mean([r["fp_hz"] for r in stats])),
         bandwidth=dict(raw_bps=raw_bps, uplink_bps=up_bps, spike_only_bps=spk_bps,
                        reduction=raw_bps / up_bps),
-        decoding={k: {kk: vv for kk, vv in v.items() if kk != "pred"}
+        decoding={k: {kk: vv for kk, vv in v.items() if kk not in ("pred", "model")}
                   for k, v in dec.items() if isinstance(v, dict)},
     )
     sa = evaluate.sens_by_amplitude(stats)
@@ -89,6 +89,11 @@ def main():
     np.savez_compressed(os.path.join(out, "dataset.npz"), codes=codes, events=events,
                         spk_samp=ext["spk_samp"], spk_nid=ext["spk_nid"], amp=ext["amp"],
                         pos=pop["pos"], exc=pop["exc"], sites=pop["sites"], vel=tk["vel"])
+
+    # Kalman model on SBP for the live host receiver (host/receiver.py)
+    km = dec["kalman:sbp"]["model"]
+    np.savez(os.path.join(out, "decoder.npz"), feature="sbp", n_ch=chip.n_ch,
+             sbp_fs=chip.fs / chip.sbp_dec, **km)
 
     export_blender(os.path.join(out, "blender_data.json"), pop, st, sn, events, tk, sim, chip,
                    ext["amp"], args.anim_seconds)
