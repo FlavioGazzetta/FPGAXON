@@ -101,6 +101,41 @@ def _sbp_bins(sbp_frames, n_ch, sbp_fs, bin_s, n_bins):
     return out
 
 
+def kalman_fit(X, Y, lead):
+    """Velocity Kalman filter (Wu et al. 2006). State x = [vx, vy, 1];
+    observation z_t = H x_{t+lead} + q (activity leads movement), dynamics x_t = A x_{t-1} + w."""
+    Xs = np.concatenate([Y, np.ones((len(Y), 1))], 1)
+    Z = X[: len(X) - lead]
+    S = Xs[lead:]
+    H = np.linalg.lstsq(S, Z, rcond=None)[0].T
+    Q = np.cov((Z - S @ H.T).T) + 1e-6 * np.eye(Z.shape[1])
+    A = np.linalg.lstsq(Xs[:-1], Xs[1:], rcond=None)[0].T
+    A[2] = [0, 0, 1]
+    W = np.cov((Xs[1:] - Xs[:-1] @ A.T).T)
+    W[2, :] = W[:, 2] = 0
+    W[2, 2] = 1e-9
+    return A, W, H, Q
+
+
+def kalman_run(X, A, W, H, Q, lead, x0):
+    """Filter: the estimate of x_t uses observations up to z_{t-lead}."""
+    n = len(X)
+    x = x0.copy()
+    P = np.eye(3) * 1e-3
+    out = np.zeros((n, 2))
+    Qi = np.linalg.inv(Q)
+    for t in range(n):
+        x = A @ x
+        P = A @ P @ A.T + W
+        if t - lead >= 0:
+            # information form keeps the 32-dim update cheap and stable
+            Pi = np.linalg.inv(P) + H.T @ Qi @ H
+            P = np.linalg.inv(Pi)
+            x = x + P @ H.T @ Qi @ (X[t - lead] - H @ x)
+        out[t] = x[:2]
+    return out
+
+
 def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_frac=0.7, lam=100.0,
                     sbp_frames=None):
     dur = task["t"][-1]
@@ -134,6 +169,18 @@ def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_fr
         te = slice(n_tr, n_bins)
         r2 = 1 - ((Y[te] - pred[te]) ** 2).sum(0) / ((Y[te] - Y[te].mean(0)) ** 2).sum(0)
         results[name] = dict(r2_vx=float(r2[0]), r2_vy=float(r2[1]), pred=pred)
+    # Kalman filter on the best feature set (no history stacking: the filter carries it)
+    lead = 2                                     # bins: 100 ms
+    for name, F in feats:
+        if name not in ("sbp", "spikes+sbp+lfp"):
+            continue
+        mu, sd = F[start:n_tr].mean(0), F[start:n_tr].std(0) + 1e-9
+        Fn = (F - mu) / sd
+        A, W, H, Q = kalman_fit(Fn[start:n_tr], Y[start:n_tr], lead)
+        pred = kalman_run(Fn, A, W, H, Q, lead, np.array([0.0, 0.0, 1.0]))
+        te = slice(n_tr, n_bins)
+        r2 = 1 - ((Y[te] - pred[te]) ** 2).sum(0) / ((Y[te] - Y[te].mean(0)) ** 2).sum(0)
+        results["kalman:" + name] = dict(r2_vx=float(r2[0]), r2_vy=float(r2[1]), pred=pred)
     results["Y"] = Y
     results["t"] = np.arange(n_bins) * bin_s
     results["test_start_s"] = n_tr * bin_s

@@ -59,13 +59,15 @@ def make_all(out, codes, dbg, events, ext, tk, dec, chip, sim):
     fig, ax = plt.subplots(2, 1, figsize=(11, 5), sharex=True)
     ts = dec["t"]
     m = ts >= dec["test_start_s"]
+    best = "kalman:spikes+sbp+lfp" if "kalman:spikes+sbp+lfp" in dec else "spikes+lfp"
     for i, lab in enumerate(("vx", "vy")):
         ax[i].plot(ts[m], dec["Y"][m, i], color="k", lw=1.2, label="true")
-        ax[i].plot(ts[m], dec["spikes+lfp"]["pred"][m, i], color="#c0392b", lw=1,
-                   label=f"decoded (R2={dec['spikes+lfp']['r2_' + lab]:.2f})")
+        ax[i].plot(ts[m], dec[best]["pred"][m, i], color="#c0392b", lw=1,
+                   label=f"Kalman, spikes + SBP + LFP (R2={dec[best]['r2_' + lab]:.2f})")
         ax[i].set_ylabel(f"{lab} [m/s]")
         ax[i].legend(loc="upper right", fontsize=8)
-    ax[0].set_title("Held-out decoding of hand velocity from chip output")
+    ax[0].set_title("Held-out decoding of hand velocity from the chip's uplink")
+    ax[1].set_xlim(ts[m][0], ts[m][0] + 15)
     ax[1].set_xlabel("time [s]")
     fig.tight_layout()
     fig.savefig(os.path.join(d, "decoding.png"), dpi=120)
