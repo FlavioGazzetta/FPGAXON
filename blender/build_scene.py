@@ -48,7 +48,7 @@ def parse_args():
     ap.add_argument("--brain", default=None, help="mesh file to use instead of procedural brain")
     ap.add_argument("--brain-rot", default="0,0,0", help="XYZ degrees applied to imported brain")
     ap.add_argument("--target", default=None, help="x,y,z mm implant target on cortex (override)")
-    ap.add_argument("--detail", type=int, default=7, help="icosphere subdivisions for procedural brain")
+    ap.add_argument("--detail", type=int, default=8, help="icosphere subdivisions for procedural brain")
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--res", default="1600x900")
     ap.add_argument("--slowmo", type=float, default=5.0)
@@ -296,6 +296,7 @@ def hemisphere(side, sub, coll, mat):
             disp -= 7.0 * math.exp(-((p.z - zs) / 1.5) ** 2) * smoothstep(5.0, 20.0, lat)
         # medial wall flattening near the longitudinal fissure
         v.co = p + v.normal * disp
+    bm.normal_update()
     return mesh_object(f"cerebrum_{'L' if side < 0 else 'R'}", bm, coll, mat)
 
 
@@ -732,7 +733,131 @@ def labels(coll, items, cam, size=1.3, mat=None):
 # ----------------------------------------------------------------------------
 # electrode array + simulated tissue
 # ----------------------------------------------------------------------------
+# M1 is agranular: no layer 4. Depths in mm below the pia.
 LAYERS_MM = [("L1", 0.0, 0.3), ("L2/3", 0.3, 1.2), ("L5", 1.2, 2.3), ("L6", 2.3, 3.0)]
+LAYER_TINT = {"L1": (0.92, 0.80, 0.78), "L2/3": (0.86, 0.66, 0.66), "L5": (0.80, 0.56, 0.60),
+              "L6": (0.72, 0.52, 0.58)}
+
+
+def _tube(bm, p0, p1, r0, r1, seg=5):
+    """Tapered cylinder from p0 to p1 (mathutils Vectors), returns its faces."""
+    p0, p1 = Vector(p0), Vector(p1)
+    d = p1 - p0
+    L = d.length
+    if L < 1e-6:
+        return []
+    M = Matrix.Translation((p0 + p1) / 2) @ d.normalized().to_track_quat("Z", "Y").to_matrix().to_4x4()
+    r = bmesh.ops.create_cone(bm, cap_ends=False, segments=seg, radius1=r0, radius2=r1, depth=L, matrix=M)
+    vs = set(r["verts"])
+    return [f for f in bm.faces if all(v in vs for v in f.verts)]
+
+
+def _branch(bm, rnd, p, direction, length, r0, steps=4, wiggle=0.35):
+    """Slightly meandering dendrite as a chain of tubes; returns faces."""
+    faces = []
+    d = Vector(direction).normalized()
+    for k in range(steps):
+        d = (d + Vector((rnd.gauss(0, wiggle), rnd.gauss(0, wiggle), rnd.gauss(0, wiggle)))).normalized()
+        q = p + d * (length / steps)
+        ra = r0 * (1 - 0.6 * k / steps)
+        faces += _tube(bm, p, q, ra, ra * 0.85, seg=4)
+        p = q
+    return faces, p
+
+
+def pyramidal_mesh(name, depth_mm, rnd, mats):
+    """L5 pyramidal cell: pyramid-shaped soma, apical dendrite to an L1 tuft,
+    obliques, and a skirt of basal dendrites (origin at the soma)."""
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=0.011, radius2=0.002, depth=0.026,
+                          matrix=Matrix.Translation((0, 0, 0.004)))
+    soma = set(bm.faces)
+    dend = []
+    top = Vector((0, 0, 0.017))
+    h = max(depth_mm - 0.12, 0.1)            # apical trunk reaches layer 1
+    f, end = _branch(bm, rnd, top, (0, 0, 1), h, 0.0032, steps=6, wiggle=0.05)
+    dend += f
+    for _ in range(3):                       # tuft in layer 1
+        a = rnd.uniform(0, 2 * math.pi)
+        f, _e = _branch(bm, rnd, end, (math.cos(a), math.sin(a), 0.6), rnd.uniform(0.06, 0.12), 0.0018)
+        dend += f
+    for _ in range(2):                       # obliques
+        a = rnd.uniform(0, 2 * math.pi)
+        f, _e = _branch(bm, rnd, top + Vector((0, 0, h * rnd.uniform(0.15, 0.4))),
+                        (math.cos(a), math.sin(a), 0.5), rnd.uniform(0.05, 0.09), 0.0017)
+        dend += f
+    for k in range(5):                       # basal dendrites
+        a = 2 * math.pi * k / 5 + rnd.uniform(-0.4, 0.4)
+        f, _e = _branch(bm, rnd, Vector((0, 0, -0.006)), (math.cos(a), math.sin(a), -0.5),
+                        rnd.uniform(0.07, 0.13), 0.0022)
+        dend += f
+    for fc in bm.faces:
+        fc.material_index = 0 if fc in soma else 1
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(mats["pyr"])
+    me.materials.append(mats["dendrite"])
+    return me
+
+
+def interneuron_mesh(name, rnd, mats):
+    """Fast-spiking basket cell: round soma and short, beaded, local dendrites."""
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=0.008)
+    soma = set(bm.faces)
+    for _ in range(6):
+        v = Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), rnd.gauss(0, 1))).normalized()
+        f, _e = _branch(bm, rnd, v * 0.007, v, rnd.uniform(0.04, 0.08), 0.0016, wiggle=0.5)
+    for fc in bm.faces:
+        fc.material_index = 0 if fc in soma else 1
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(mats["inter"])
+    me.materials.append(mats["dendrite"])
+    return me
+
+
+def vessels(coll, root, mats, half, rnd):
+    """A penetrating arteriole, an ascending venule and a sparse capillary bed."""
+    bm = bmesh.new()
+    for (x, y), r, name in (((-half * 0.55, half * 0.45), 0.018, "arteriole"),
+                            ((half * 0.6, -half * 0.3), 0.022, "venule")):
+        p = Vector((x, y, 0.0))
+        for k in range(14):
+            q = p + Vector((rnd.gauss(0, 0.03), rnd.gauss(0, 0.03), -0.2))
+            _tube(bm, p, q, r, r * 0.97, seg=10)
+            # capillary branches
+            if k % 2 == 1:
+                a = rnd.uniform(0, 2 * math.pi)
+                _branch(bm, rnd, q, (math.cos(a), math.sin(a), rnd.uniform(-0.3, 0.3)),
+                        rnd.uniform(0.3, 0.7), 0.005, steps=6, wiggle=0.45)
+            p = q
+            r *= 0.95
+    for _ in range(40):
+        p = Vector((rnd.uniform(-half, half), rnd.uniform(-half, half), -rnd.uniform(0.1, 2.9)))
+        a = rnd.uniform(0, 2 * math.pi)
+        _branch(bm, rnd, p, (math.cos(a), math.sin(a), rnd.uniform(-0.5, 0.5)), rnd.uniform(0.2, 0.5),
+                0.004, steps=6, wiggle=0.5)
+    obj = mesh_object("blood_vessels", bm, coll, mats["vessel"])
+    obj.parent = root
+    return obj
+
+
+def scale_bar(coll, root, mats, loc, length=0.5):
+    bar = primitive("box", coll, "scale_bar", mats["label"], size=(length, 0.012, 0.012),
+                    loc=(loc[0] + length / 2, loc[1], loc[2]))
+    bar.parent = root
+    cu = bpy.data.curves.new("scale_label", "FONT")
+    cu.body, cu.size, cu.align_x = f"{int(length * 1000)} µm", 0.12, "CENTER"
+    o = bpy.data.objects.new("label_scale", cu)
+    link(o, coll)
+    o.parent = root
+    o.location = (loc[0] + length / 2, loc[1], loc[2] + 0.04)
+    o.rotation_euler = (math.radians(90), 0, 0)
+    cu.materials.append(mats["label"])
+    return bar
 
 
 def array_and_tissue(P, n, data, coll, tissue_coll, mats):
@@ -742,71 +867,56 @@ def array_and_tissue(P, n, data, coll, tissue_coll, mats):
     A = data["array"]
     L = A["shank_len_um"] / 1000.0
     span = (A["cols"] - 1) * A["pitch_um"] / 1000.0 + 0.4
+    rnd = __import__("random").Random(3)
 
-    base = primitive("box", coll, "array_base", mats["silicon"], size=(span, span, 0.25), loc=(0, 0, 0.125))
+    # Utah-style array: silicon base, tapered shanks insulated in parylene, platinum tips
+    base = primitive("box", coll, "array_base", mats["silicon"], size=(span, span, 0.2), loc=(0, 0, 0.1))
     base.parent = root
     sites = []
     for ch, (x, y, depth) in enumerate(data["sites"]):
         x, y, d = x / 1000.0, y / 1000.0, depth / 1000.0
-        sh = primitive("cyl", coll, f"shank_{ch:02d}", mats["silicon"], r=0.04, r2=0.004, h=L, seg=16,
-                       loc=(x, y, -L / 2))
+        sh = primitive("cyl", coll, f"shank_{ch:02d}", mats["silicon"], r=0.04, r2=0.012, h=L - 0.05, seg=20,
+                       loc=(x, y, -(L - 0.05) / 2))
         sh.parent = root
-        s = primitive("sphere", coll, f"site_ch{ch:02d}", mats["site"], r=0.018, sub=2,
-                      loc=(x, y, -d + 0.03))
-        s.parent = root
-        s["glow"] = 0.0
-        sites.append(s)
+        tip = primitive("cyl", coll, f"tip_ch{ch:02d}", mats["site"], r=0.012, r2=0.001, h=0.05, seg=20,
+                        loc=(x, y, -L + 0.025))
+        tip.parent = root
+        tip["glow"] = 0.0
+        sites.append(tip)
 
-    # cortical block with layer boundaries
-    blk = primitive("box", tissue_coll, "cortex_block", mats["tissue"], size=(span + 1.2, span + 1.2, 3.0),
-                    loc=(0, 0, -1.5))
-    blk.parent = root
-    for name, top, bot in LAYERS_MM[1:]:
-        pl = primitive("box", tissue_coll, f"layer_boundary_{name}", mats["layer"],
-                       size=(span + 1.2, span + 1.2, 0.002), loc=(0, 0, -top))
-        pl.parent = root
+    # cortical block: one translucent slab per layer, so layer boundaries show as a tint change
+    W = span + 1.2
+    blk = None
     for name, top, bot in LAYERS_MM:
+        m = material("layer_" + name, LAYER_TINT[name], rough=0.9, alpha=0.035)
+        o = primitive("box", tissue_coll, f"cortex_{name}", m, size=(W, W, bot - top),
+                      loc=(0, 0, -(top + bot) / 2))
+        o.parent = root
+        blk = blk or o
         cu = bpy.data.curves.new(name, "FONT")
         cu.body, cu.size = name, 0.16
-        o = bpy.data.objects.new("label_" + name, cu)
-        link(o, tissue_coll)
-        o.parent = root
-        o.location = ((span + 1.2) / 2 + 0.05, -(span + 1.2) / 2, -(top + bot) / 2)
-        o.rotation_euler = (math.radians(90), 0, 0)
-        o.data.materials.append(mats["label"])
+        lo = bpy.data.objects.new("label_" + name, cu)
+        link(lo, tissue_coll)
+        lo.parent = root
+        lo.location = (W / 2 + 0.05, -W / 2, -(top + bot) / 2)
+        lo.rotation_euler = (math.radians(90), 0, 0)
+        lo.data.materials.append(mats["label"])
+    vessels(tissue_coll, root, mats, W / 2 - 0.05, rnd)
+    scale_bar(tissue_coll, root, mats, (-W / 2 + 0.1, -W / 2, -3.0 + 0.08))
 
-    # neurons
-    inter_me = bpy.data.meshes.new("interneuron")
-    bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.008)
-    bm.to_mesh(inter_me)
-    bm.free()
-    inter_me.materials.append(mats["inter"])
     neurons = []
     for i, nd in enumerate(data["neurons"]):
         x, y, z = (c / 1000.0 for c in nd["p"])
+        r = __import__("random").Random(1000 + i)
         if nd["exc"]:
-            bm = bmesh.new()
-            bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=0.011, radius2=0.0, depth=0.024)
-            dend = max(z - 0.1, 0.05)       # apical dendrite up to layer 1
-            r = bmesh.ops.create_cone(bm, cap_ends=False, segments=4, radius1=0.0009, radius2=0.0005,
-                                      depth=dend)
-            bmesh.ops.translate(bm, vec=(0, 0, dend / 2 + 0.006), verts=r["verts"])
-            dv = set(r["verts"])
-            for fc in bm.faces:
-                if all(v in dv for v in fc.verts):
-                    fc.material_index = 1
-            me = bpy.data.meshes.new(f"pyr_{i}")
-            bm.to_mesh(me)
-            bm.free()
-            me.materials.append(mats["pyr"])
-            me.materials.append(mats["dendrite"])
+            me = pyramidal_mesh(f"pyr_{i}", z, r, mats)
         else:
-            me = inter_me
+            me = interneuron_mesh(f"int_{i}", r, mats)
         o = bpy.data.objects.new(f"neuron_{i:03d}_{'pyr' if nd['exc'] else 'int'}", me)
         link(o, tissue_coll)
         o.parent = root
         o.location = (x, y, -z)
+        o.rotation_euler = (0, 0, r.uniform(0, 2 * math.pi))
         o["glow"] = 0.0
         neurons.append(o)
     return root, sites, neurons, blk
@@ -885,14 +995,15 @@ def main(argv=None):
         copper=material("copper", (0.95, 0.5, 0.3), metallic=1.0, rough=0.25),
         ceramic=material("zirconia", (0.92, 0.92, 0.9), rough=0.3, alpha=0.55),
         lead=material("polyimide", (0.85, 0.52, 0.10), rough=0.3, alpha=0.9),
-        silicon=material("silicon", (0.55, 0.58, 0.65), metallic=0.85, rough=0.25),
-        site=glow_material("electrode_site", (0.9, 0.85, 0.5), (1.0, 0.85, 0.2), k=60.0),
+        silicon=material("silicon_parylene", (0.35, 0.37, 0.42), metallic=0.6, rough=0.3),
+        site=glow_material("platinum_tip", (0.85, 0.85, 0.82), (1.0, 0.8, 0.2), k=80.0),
         tissue=material("tissue", (0.85, 0.55, 0.55), rough=0.6, alpha=0.08),
         layer=material("layer_boundary", (0.9, 0.9, 1.0), alpha=0.18),
         label=material("label", (1, 1, 1), emission=(1, 1, 1), strength=1.5),
         pyr=glow_material("pyramidal", (0.08, 0.12, 0.25), (0.35, 0.75, 1.0), k=60.0),
         inter=glow_material("interneuron", (0.25, 0.06, 0.08), (1.0, 0.35, 0.3), k=60.0),
-        dendrite=material("dendrite", (0.4, 0.5, 0.7), rough=0.5, alpha=0.12),
+        dendrite=material("dendrite", (0.45, 0.6, 0.85), rough=0.5, alpha=0.22),
+        vessel=material("blood_vessel", (0.55, 0.05, 0.06), rough=0.35, alpha=0.85, subsurface=0.2),
         skull=material("bone", (0.90, 0.86, 0.76), rough=0.55, subsurface=0.05),
         bone_cut=material("bone_diploe", (0.80, 0.62, 0.48), rough=0.9),
         scalp=material("scalp_skin", (0.80, 0.55, 0.44), rough=0.5, subsurface=0.2),
@@ -947,7 +1058,7 @@ def main(argv=None):
 
     cam_over = camera("CAM_overview", Vector((-300, 210, 250)), Vector((-8, -4, 4)), lens=46, up=Vector((0, 0, 1)))
     cam_impl = camera("CAM_implant", P + n * 50 - t1 * 22 - t2 * 34, P + n * 6.0 - t2 * 1.0, lens=44, up=n)
-    cam_arr = camera("CAM_array", P - n * 0.4 - t1 * 4.5 - t2 * 5.5, P - n * 1.1, lens=40,
+    cam_arr = camera("CAM_array", P - n * 0.9 - t1 * 3.6 - t2 * 4.4, P - n * 1.35, lens=40,
                      clip=(0.01, 500), up=n)
     c_expl = collection("ImplantExploded")
     EX = Vector((260.0, 0.0, 0.0))
@@ -1063,13 +1174,9 @@ def main(argv=None):
         c_brain.hide_render = big
         c_skull.hide_render = big
         for o in impl_parts:
-            if o.name != "lead_polyimide":
-                o.hide_render = big
+            o.hide_render = big
         c_expl.hide_render = not opt.get("exploded", False)
         c_array.hide_render = opt.get("exploded", False)
-        for o in impl_parts:
-            if o.name == "lead_polyimide":
-                o.hide_render = opt.get("exploded", False)
         sc.camera = cam
         sc.render.filepath = os.path.join(rdir, f"{name}.png")
         bpy.ops.render.render(write_still=True)
