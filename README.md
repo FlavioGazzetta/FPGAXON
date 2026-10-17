@@ -6,36 +6,44 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 
 ![Implant on the left motor cortex](docs/images/overview.jpg)
 
-> **Status:** simulated prototype. The RTL synthesizes and meets timing on the iCE40, and matches a Python golden model bit for bit. It has not yet run on a board, and the Bluetooth LE uplink is the next milestone (see [Roadmap](#roadmap)).
+> **Status:** simulated prototype. The RTL synthesizes and meets timing on the iCE40, matches a Python golden model bit for bit, and talks to a behavioural model of the Intan RHD2216 front end. It has not yet run on a board; hardware-in-the-loop and the Bluetooth LE uplink are next (see [Roadmap](#roadmap)).
 
 ## How it works
 
 ```
- hand movement        motor cortex          electrodes + AFE         recording chip (FPGA)            host
- (reach task)  ──►  640 spiking neurons ──► 16 ch x 20 kS/s x 16 bit ──► filter, detect, compress ──► decode
-                    tuned to velocity        5.12 Mbit/s raw              330 kbit/s uplink            velocity
+ hand movement      motor cortex             electrodes + AFE            recording chip (FPGA)              host
+ (reach task) ──► 640 simulated neurons ──► 16 ch x 20 kS/s x 16 bit ──► CAR, filter, detect, SBP, ──► CRC check,
+                  + distant population       Intan RHD2216 over SPI       LFP, CRC + COBS framing        Kalman decoder
+                                             5.12 Mbit/s raw              204 kbit/s uplink              hand velocity
 ```
 
-1. **Brain model** ([sim/fpgaxon_sim](sim/fpgaxon_sim)). Izhikevich neurons (pyramidal cells and interneurons) placed around each electrode tip in layer 5 of motor cortex. Pyramidal cells are cosine-tuned to hand velocity during a center-out reaching task, with beta oscillations that drop during movement and sparse recurrent connections.
-2. **Electrode and front end.** Each tip records nearby spikes (amplitude falling off with distance), background "hash" from distant cells, local field potential, thermal noise and mains pickup, digitized by a 16-bit ADC model.
+1. **Brain model** ([sim/fpgaxon_sim](sim/fpgaxon_sim)). Izhikevich neurons around each electrode tip in layer 5 of motor cortex: regular-spiking and intrinsically bursting pyramidal cells and fast-spiking interneurons. Pyramidal cells are cosine-tuned to hand velocity during a center-out reaching task and lead the movement by 100–150 ms. Beta oscillations drop during movement.
+2. **Electrode and front end.** Each tip records nearby spikes whose amplitude falls with distance (per-cell lognormal, about 60 µV at 50 µm). Waveforms widen with distance and pick up a positive phase along apical dendrites. Spikes shrink within bursts, and amplitudes wobble with brain micromotion (respiration, heartbeat, drift). The background "hash" is the shot noise of tens of thousands of distant cells, whose rates follow the task. Also modelled: thermal noise from the electrode impedance, amplifier noise, common reference noise, LFP, mains pickup, electrode DC offset and occasional motion artifacts. The amplifier's passband (1 Hz–7.5 kHz) and the 16-bit ADC come last. Parameters are taken from the literature: see [docs/literature.md](docs/literature.md).
 3. **Recording chip** ([rtl/](rtl)). One time-multiplexed datapath serves all 16 channels:
-   - second-order high-pass filter for the spike band, and a low-pass for LFP (decimated to 1 kHz)
-   - adaptive threshold from a running estimate of noise (about 4.5 sigma)
-   - negative threshold crossing, then a 1 ms peak search; each spike becomes an 8-byte event
-   - packetizer that merges spike events and LFP frames into one uplink stream
-4. **Decoder.** Ridge regression on binned spike counts recovers hand velocity from the chip's output alone.
-5. **Implant model** ([blender/](blender)). The brain, skull, implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
+   - SPI master for the Intan RHD2216: power-up sequence, calibration, chip ID check, and correct tagging through the chip's two-command result pipeline
+   - common-average reference, which removes noise and artifacts shared by all channels
+   - second-order high-pass for the spike band, and a low-pass for LFP (decimated to 500 Hz)
+   - adaptive threshold at 4.5σ, with σ from a running median of |x| (robust to the spikes themselves)
+   - negative threshold crossing, then a 1 ms peak search
+   - spike-band power (mean |x| per 10 ms per channel), the most informative low-power feature for decoding
+   - packetizer with CRC-16 per packet and COBS framing, so the host resynchronises after any corrupted byte
+4. **Host** ([host/](host)). Receiver that checks and decodes the stream live from the UART (or a recording), and a Kalman filter that decodes hand velocity from the chip's output.
+5. **Implant model** ([blender/](blender)). Brain, skull, scalp, implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
 
 ## Results
 
 | | |
 |---|---|
-| Spike detection (units above threshold) | 83% sensitivity, 0.07 false events/s per channel |
-| Bandwidth | 5.12 Mbit/s raw to 330 kbit/s uplink (16x less) |
-| Velocity decoding (held-out, 16 channels) | R² = 0.31 (x), 0.60 (y) |
-| iCE40 UP5K usage | 34% logic cells, 15/30 block RAMs, 0 DSPs |
-| Timing | 28 MHz achieved, 12 MHz required |
-| RTL vs Python model | bit-exact on 30,000 frames (865 spikes, 1,500 LFP frames) |
+| Spike detection | 97% of spikes from units ≥ 120 µV, 83% from units ≥ 80 µV, 0.08 false events/s per channel |
+| Common-average reference | false events 3x lower (0.25 → 0.08 /s per channel), threshold 10% lower |
+| Bandwidth | 5.12 Mbit/s raw to 204 kbit/s uplink (25x less), within BLE throughput |
+| Velocity decoding (held-out, 16 channels, Kalman filter) | R² = 0.56 (x), 0.76 (y) from spike-band power; 0.53 / 0.79 from spikes + SBP + LFP |
+| iCE40 UP5K usage | 49% logic cells, 19/30 block RAMs, 0 DSPs |
+| Timing | 27 MHz achieved, 12 MHz required |
+| RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure |
+| Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
+
+With 16 channels, threshold crossings alone decode poorly (R² ≈ 0.0 / 0.2), while spike-band power, which also captures the many small distant units, decodes well. This matches Nason et al. (2020) and is why the chip sends SBP.
 
 What the chip sees on one channel, and what it extracts:
 
@@ -45,11 +53,13 @@ Decoding hand velocity from the chip's output:
 
 ![Decoding](docs/images/decoding.jpg)
 
-| Implant cutaway | Electrode array in cortex |
+| Implant cutaway | Exploded view |
 |---|---|
-| ![Implant](docs/images/implant.jpg) | ![Array](docs/images/array.jpg) |
+| ![Implant](docs/images/implant.jpg) | ![Exploded](docs/images/exploded.jpg) |
 
-The implant is a 23 mm titanium can seated in the skull, holding a Li-ion cell, PCB (FPGA/SoC, 16-channel front end, power management, radio), charging coil and a ceramic lid that lets radio and charging fields through. A lead runs to a 4x4 array of 1.5 mm shanks (400 µm pitch) on the hand area of the left motor cortex.
+![Electrode array in motor cortex](docs/images/array.jpg)
+
+The implant is a 23 mm titanium can seated flush in a craniotomy. It holds a Li-ion cell, a PCB with the FPGA, 16-channel front end, BLE radio, PMIC and configuration flash, and a flat charging coil on ferrite. Its alumina lid lets the radio and charging fields through, and platinum feedthroughs pass the signals out. A polyimide lead with a service loop runs through the opened dura to a 4x4 array of 1.5 mm shanks (400 µm pitch) on the hand area of the left motor cortex, with platinum tips in layer 5.
 
 ## Running it
 
@@ -58,33 +68,40 @@ Requirements: Python 3 with numpy, scipy and matplotlib; [OSS CAD Suite](https:/
 ```bash
 pip install -r sim/requirements.txt
 
-make sim       # brain model + bit-exact chip model -> out/ (about 35 s)
+make sim       # brain model + bit-exact chip model + decoders -> out/ (about 45 s)
 make check     # RTL testbench on the simulated data, compared with the Python model
+make test      # check + SPI/Intan, UART and host-receiver tests
 make lint      # Verilator lint of the whole design
-make spi uart  # testbenches for the SPI front-end and UART
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
-make blender   # build the 3D scene and render stills -> out/renders/
+make blender   # build the 3D scene and render stills -> out/renders/ (about 1.5 min)
 ```
 
-To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.obj`, `brain.stl` or `brain.ply` in [blender/assets/](blender/assets).
+Variants: `make check PLUSARGS="+nocar +stall"` runs without CAR and with random output backpressure. `python3 host/receiver.py --serial /dev/ttyUSB1 --decoder out/decoder.npz` decodes a live board.
+
+To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.obj`, `brain.stl` or `brain.ply` in [blender/assets/](blender/assets). With the Blender MCP server running, `main(["--live", ...])` from `blender/build_scene.py` builds the scene into its own `FPGAXON` scene of an open Blender.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| [sim/](sim) | brain model, electrode/ADC model, bit-exact chip model, evaluation, decoder |
-| [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (spike_dsp), `link/` (packetizer, uart_tx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
-| [tb/](tb) | testbenches |
+| [sim/](sim) | brain model, electrode/AFE/ADC model, bit-exact chip model, evaluation, decoders |
+| [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (car, spike_dsp), `link/` (packetizer, cobs_enc, uart_tx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
+| [tb/](tb) | testbenches, including a behavioural Intan RHD2216 |
+| [host/](host) | uplink receiver and online decoder |
 | [syn/](syn) | iCE40 pin constraints |
 | [blender/](blender) | scene builder |
-| [docs/](docs) | [architecture notes](docs/architecture.md) |
+| [docs/](docs) | [architecture](docs/architecture.md), [literature and parameters](docs/literature.md) |
 
 ## Roadmap
 
-- [ ] Bluetooth LE uplink: BLE module fed by the packetizer, plus a live receiver and decoder on the host
-- [ ] Packet framing with CRC and COBS
+- [x] Packet framing with CRC and COBS
+- [x] Noise estimator that is robust to large spikes
+- [x] Common-average reference, spike-band power
+- [x] Intan RHD2000 protocol (init, calibration, two-command pipeline)
 - [ ] Hardware-in-the-loop: replay simulated neural data into the FPGA on an iCEBreaker board
-- [ ] Noise estimator that is robust to large spikes; on-chip spike sorting
+- [ ] Bluetooth LE uplink: BLE module fed by the packetizer
+- [ ] Downlink for configuration (threshold, CAR, channel enables) instead of fixed values
+- [ ] On-chip spike sorting or waveform features
 - [ ] Stimulation path for closed-loop operation
 - [ ] Real brain mesh, parametric CAD for the housing, KiCad PCB
 - [ ] ASIC flow (OpenLane, sky130) for area and power numbers

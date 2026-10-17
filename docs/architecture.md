@@ -3,21 +3,42 @@
 ## System
 
 ```
-            ┌──────────────────────── implant ─────────────────────────┐
- electrodes │  16-ch AFE  ──SPI──►  FPGA (iCE40 UP5K)  ──UART──► radio │ ──► host
- 4x4 array  │  amp + ADC            fpgaxon_core               (BLE,   │     decoder
-            │  20 kS/s/ch           + afe_spi_master           planned)│
-            │                       + uart_tx                          │
-            └──────────────────────────────────────────────────────────┘
+            ┌───────────────────────────── implant ──────────────────────────────┐
+ electrodes │  RHD2216 AFE ──SPI──►  FPGA (iCE40 UP5K)                ──UART──► radio │ ──► host
+ 4x4 array  │  amp + ADC            afe_spi_master ► fpgaxon_core ► uart_tx      (BLE,   │     receiver +
+            │  20 kS/s/ch           (CAR, DSP, FIFO, buffers, packetizer, COBS)  planned)│     decoder
+            └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-`fpgaxon_core` (DSP, FIFO, LFP buffer, packetizer) is synthesizable SystemVerilog with no vendor primitives. Only `fpgaxon_top.sv` and the pin file are board specific. Every state array is a synchronous-read RAM, which maps to block RAM on the FPGA and to SRAM macros on an ASIC.
+`fpgaxon_core` is synthesizable SystemVerilog with no vendor primitives. Only `fpgaxon_top.sv` and the pin file are board specific. Every state array is a synchronous-read RAM, which maps to block RAM on the FPGA and to SRAM macros on an ASIC.
+
+## Front-end interface (`rtl/afe/afe_spi_master.sv`)
+
+Speaks the Intan RHD2000 protocol (datasheet facts in [literature.md](literature.md)): SPI mode 0, 16-bit words, CS high for at least 154 ns between words. Each command's result comes back **two** commands later.
+
+After reset the master runs the power-up program:
+
+1. Two `READ(63)` commands.
+2. `WRITE` registers 0–17:
+   - two's-complement output, DSP offset removal at about 1.6 Hz
+   - bandwidth 1 Hz–7.5 kHz
+   - ADC and MUX bias for 320 kS/s
+   - all amplifiers powered
+3. Wait at least 100 µs.
+4. `CALIBRATE`, then 9 dummy commands.
+5. `READ(40..44)`, which must return "INTAN" (`id_ok`), and register 63 gives the chip ID.
+
+It then sends one `CONVERT(0..15)` burst per frame tick. Each received word is tagged with the command that produced it, so channels 14 and 15 of one frame arrive at the start of the next without being mislabelled. One transaction is 37 clocks, so a 16-channel scan is 592 of the 600 clocks per frame at 12 MHz.
 
 ## Recording core
 
+### Common-average reference (`rtl/dsp/car.sv`)
+
+Collects a frame of 16 samples in one bank while the previous frame is read out of the other. It subtracts `sum >>> 4` from each sample, with saturation. This removes noise and artifacts common to all channels (reference electrode, EMG, cable movement; Ludwig et al. 2009). The cost is one frame of latency and a 32-word RAM. `car_en` = 0 passes samples through with the same latency.
+
 ### Datapath (`rtl/dsp/spike_dsp.sv`)
 
-One shared datapath serves all channels. Per-channel state (153 bits) is held in a 16-entry RAM. Each sample takes 5 clock cycles: accept, read state, three compute stages, with write-back in the last stage. 16 channels at 20 kS/s need 1.6 M cycles/s, about 13% of a 12 MHz clock.
+One shared datapath serves all channels. Per-channel state (172 bits) is held in a 16-entry RAM. Each sample takes 5 clock cycles: accept, read state, three compute stages, with write-back in the last stage.
 
 Per sample `x` (16-bit signed):
 
@@ -25,48 +46,46 @@ Per sample `x` (16-bit signed):
 |---|---|---|---|
 | High-pass 1 | `y1 = y1 - (y1>>>4) + x - x_prev` | K_HP = 4 | first order, about 205 Hz |
 | High-pass 2 | same on `sat16(y1)` | K_HP = 4 | second order overall: spike band `hp` |
-| LFP | `lp = lp + x - (lp>>>6)`, output `lp>>>6` | K_LP = 6 | about 50 Hz low-pass, decimated 20x to 1 kHz |
-| Noise | `na = na + abs(hp) - (na>>10)` | K_N = 10 | running mean of abs(hp), 51 ms time constant |
-| Threshold | `thr = ((na>>10) * 90) >> 4` | THR_MULT = 90 | 5.625 x mean abs(hp), about 4.5 sigma for Gaussian noise |
+| LFP | `lp = lp + x - (lp>>>6)`, output `lp>>>6` | K_LP = 6 | about 50 Hz low-pass, decimated 40x to 500 Hz |
+| Noise | `nm += step` if `16·abs(hp) > nm`, else `nm -= step`, with `step = max(1, nm>>8)` | K_N = 8 | running median of abs(hp) in Q4, about 13 ms time constant |
+| Threshold | `thr = (nm * thr_mult) >> 8` | thr_mult = 107 | 6.69 x median = 4.5σ, since σ = median/0.6745 (Quiroga 2004) |
 | Detect | `hp < -thr`, then track the minimum for 20 samples | WIN = 20 | 1 ms peak search, also acts as dead time |
+| SBP | `sb += abs(hp)`, emit `min(sb>>3, 65535)` every 200 frames | SBP_DEC = 200 | spike-band power, 100 Hz per channel (Nason et al. 2020) |
 
-All filters use shifts and adds only. The one multiply (threshold) is 17 x 8 bits and fits in logic. Detection is disabled for the first 4096 frames (205 ms) while the noise estimate settles.
+All filters use shifts and adds. The one multiply (the threshold, 22 x 8 bits) fits in logic. Detection is disabled for the first 4096 frames (205 ms) while the noise estimate settles.
 
-Each spike event carries the frame index of the threshold crossing, the channel, and the peak value.
+The median tracker replaced a mean-of-abs(x) estimator. At equal false-event rates the two detect about equally well on the simulated data. The mean, however, is pulled up by the spikes themselves (here by about 23%), so its "4.5σ" was really about 5.5σ, and the error grows on busy channels.
 
 ### Buffers
 
 - **Event FIFO:** 64 x 52 bits. Events are dropped when it is full and counted in `ev_overflows`.
-- **LFP buffer:** 2 banks x 16 words. The DSP writes one bank while the packetizer reads the other. A frame that is overwritten before it is sent is counted in `lfp_overruns`.
+- **LFP and SBP buffers:** 2 banks x 16 words each. The DSP writes one bank while the packetizer reads the other. Frames overwritten before they are sent are counted in `lfp_overruns` and `sbp_overruns`.
 
-### Uplink packets (`rtl/link/packetizer.sv`, parser in `sim/fpgaxon_sim/packets.py`)
+### Uplink packets (`rtl/link/packetizer.sv`, `rtl/link/cobs_enc.sv`; parser in `sim/fpgaxon_sim/packets.py`)
 
-Fields are big-endian.
+Payload fields are big-endian. Each payload is followed by its CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF), then COBS encoded and terminated with a single `00`.
 
-| Packet | Bytes | Layout |
-|---|---|---|
-| Spike | 8 | `A5`, `1c` (c = channel), timestamp[31:0], peak[15:0] |
-| LFP | 36 | `5A`, `20`, sequence[15:0], 16 x lfp[15:0] |
+| Packet | Payload bytes | Layout | On air |
+|---|---|---|---|
+| Spike | 8 | `01`, channel, timestamp[31:0], peak[15:0] | 12 B |
+| LFP | 35 | `02`, sequence[15:0], 16 x lfp[15:0] | 39 B |
+| SBP | 35 | `03`, sequence[15:0], 16 x sbp[15:0] | 39 B |
 
-LFP frames take priority because they are periodic and only double-buffered.
-
-**Known weakness:** the sync bytes can appear inside the payload. The host parser resynchronizes on the sync-plus-type pair, which is adequate over a clean wire but not over a radio. CRC and COBS framing are planned.
+LFP and SBP frames take priority over spikes, because they are periodic and only double-buffered. A receiver that loses or corrupts bytes discards that packet (CRC) and is back in sync at the next `00` (COBS). The host receiver (`host/receiver.py --corrupt`) demonstrates this.
 
 ### Data rates
 
 | | Rate |
 |---|---|
 | Raw ADC data | 16 ch x 20 kS/s x 16 bit = 5.12 Mbit/s |
-| LFP stream | 36 B x 1 kHz = 288 kbit/s |
-| Spike events (simulated multi-unit activity) | about 42 kbit/s |
-| Total uplink | about 330 kbit/s |
+| LFP stream (500 Hz) | 39 B x 500 Hz = 156 kbit/s |
+| SBP stream (100 Hz) | 39 B x 100 Hz = 31 kbit/s |
+| Spike events (simulated, about 10 /s per channel) | about 16 kbit/s |
+| Total uplink | about 204 kbit/s |
 | UART capacity at 1 Mbaud | 800 kbit/s of payload |
+| BLE, 247 B MTU + data length extension | 703 kbit/s (1M PHY), 1.33 Mbit/s (2M PHY), ideal |
 
-LFP dominates the uplink. Sending LFP at 500 Hz, or with 12-bit samples, would roughly halve it if the radio budget is tight.
-
-## Front-end interface (`rtl/afe/afe_spi_master.sv`)
-
-Generic pipelined SPI front end: each 16-bit transaction sends `CONVERT(ch)` and returns the result of the previous conversion. SCLK is clk/2, and one transaction is 35 clock cycles, so a 16-channel scan takes 560 of the 600 clock cycles available per frame at 12 MHz. The command format needs adapting to whichever front-end chip is used.
+LFP is still most of the uplink. Sending it only on demand would leave about 50 kbit/s, which fits even a default-MTU BLE link.
 
 ## FPGA implementation
 
@@ -74,28 +93,29 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 
 | Resource | Used |
 |---|---|
-| Logic cells | 1835 / 5280 (34%) |
-| Block RAM (4 kbit) | 15 / 30 |
+| Logic cells | 2623 / 5280 (49%) |
+| Block RAM (4 kbit) | 19 / 30 |
 | DSP blocks | 0 / 8 |
-| Max frequency | 28 MHz (12 MHz required) |
+| Max frequency | 27 MHz (12 MHz required) |
 
-**Why the iCE40:** an implant's power budget is set by heat; tissue warming is commonly limited to about 1 °C. That puts the whole device in the milliwatt range. The UP5K is one of the lowest-power FPGAs available, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, which is far more power-efficient per channel.
+**Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 
 ## Verification
 
-1. `sim/run_sim.py` generates neural data and runs the bit-exact Python model of the chip (`dsp_ref.py`).
+1. `sim/run_sim.py` generates neural data, runs the bit-exact Python model of the chip (`dsp_ref.py`), scores detection against ground truth, and trains the decoders.
 2. `tb/tb_core.sv` replays the same ADC samples through the RTL and records the byte stream.
-3. `sim/check_rtl.py` parses both outputs and requires spike events and LFP frames to match exactly. It passes, including with random backpressure on the output (`make check PLUSARGS=+stall`).
-4. `tb/tb_afe_spi.sv` checks channel tagging and ordering of the SPI front-end master against a behavioural front-end model, and `tb/tb_uart_tx.sv` decodes the UART line back into bytes.
+3. `sim/check_rtl.py` decodes it (COBS, CRC) and requires spike events, LFP and SBP frames to match exactly. It passes with CAR on and off, and with random output backpressure (`make check PLUSARGS="+nocar +stall"`).
+4. `tb/tb_afe_spi.sv` runs the SPI master against a behavioural RHD2216. The model has the two-command pipeline, registers, the "INTAN" ROM and a calibration window. The testbench checks the init sequence, the register values, the wait before CALIBRATE, the 9 dummy commands, the CS-high time, and the tagging and order of every sample.
+5. `tb/tb_uart_tx.sv` decodes the UART line back into bytes, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
 
 All testbenches run on Verilator (`--binary --timing`), and `make lint` lints the full design.
 
-Detection quality is scored against ground truth: every simulated spike's time, neuron and amplitude on each channel is known.
-
 ## Model assumptions and limitations
 
-- Extracellular amplitude falls off as `350 µV / (1 + (r / 35 µm)^2)`. This is a simplified point-source model; real waveforms also change shape with distance.
-- Neurons are simulated only within 180 µm of each tip. More distant activity is modelled as band-limited noise.
-- Directional tuning has no lag relative to movement; in real motor cortex, activity leads movement by about 100 ms.
-- The mean-of-abs(x) noise estimator is pulled upward by large, frequent spikes, which raises the threshold slightly. A median-style estimator would be more robust.
-- Decoding uses 16 channels of multi-unit activity. Real decoders typically use about 100 channels, so the R² here is a lower bound for the approach rather than a target.
+- Amplitude falls as `A0 / (1 + (r/35 µm)^2)`, with A0 lognormal per cell. This is a point-source simplification: Pettersen & Einevoll (2008) report a steeper fall-off far from the soma.
+- Waveform widening with distance and the dendritic positive phase are tunable shapes, not fitted to recordings.
+- The amplitude drop within a burst (20% per spike, recovering over 20 ms) is a placeholder; the literature gives no firm number.
+- The distant population is modelled as shells of Poisson sources, not as simulated neurons. Neighbouring channels do not share distant sources, so CAR here only removes the explicitly common noise.
+- The false-event metric counts every crossing not caused by a nearby simulated unit as false. Some of those are real spikes of distant cells.
+- Decoding uses 16 channels. Real decoders use about 100, and Carmena (2003) found more than 30 neurons are needed for good predictions, so these R² values are a lower bound for the approach.
+- No chronic effects yet: no amplitude decline over months, no electrode loss, no day-to-day tuning drift.
