@@ -187,3 +187,32 @@ def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_fr
     results["t"] = np.arange(n_bins) * bin_s
     results["test_start_s"] = n_tr * bin_s
     return results
+
+
+def channel_curve(sbp_frames, task, chip, counts=(1, 2, 4, 8, 12, 16), reps=6, bin_s=0.05,
+                  train_frac=0.7, seed=0):
+    """Held-out Kalman R^2 (mean of vx, vy) from SBP on random channel subsets."""
+    rng = np.random.default_rng(seed)
+    dur = task["t"][-1]
+    n_bins = int(dur / bin_s)
+    dt = task["t"][1] - task["t"][0]
+    idx = (np.arange(n_bins) * bin_s / dt + bin_s / dt / 2).astype(int)
+    Y = task["vel"][idx]
+    F = _sbp_bins(sbp_frames, chip.n_ch, chip.fs / chip.sbp_dec, bin_s, n_bins)
+    start = int(chip.warmup / chip.fs / bin_s) + 3
+    n_tr = start + int((n_bins - start) * train_frac)
+    out = {}
+    for k in counts:
+        r2s = []
+        for _ in range(reps if k < chip.n_ch else 1):
+            ch = rng.choice(chip.n_ch, k, replace=False)
+            G = F[:, ch]
+            mu, sd = G[start:n_tr].mean(0), G[start:n_tr].std(0) + 1e-9
+            Gn = (G - mu) / sd
+            A, W, H, Q = kalman_fit(Gn[start:n_tr], Y[start:n_tr], 2)
+            pred = kalman_run(Gn, A, W, H, Q, 2, np.array([0.0, 0.0, 1.0]))
+            te = slice(n_tr, n_bins)
+            r2 = 1 - ((Y[te] - pred[te]) ** 2).sum(0) / ((Y[te] - Y[te].mean(0)) ** 2).sum(0)
+            r2s.append(float(r2.mean()))
+        out[int(k)] = (float(np.mean(r2s)), float(np.std(r2s)))
+    return out

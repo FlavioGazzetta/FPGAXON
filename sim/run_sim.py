@@ -31,9 +31,12 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "out"))
     ap.add_argument("--no-plots", action="store_true")
+    ap.add_argument("--months", type=float, default=0.0, help="implant age: amplitude decline")
+    ap.add_argument("--dead", default="", help="comma-separated dead electrodes, e.g. 3,7")
     args = ap.parse_args()
 
-    sim = SimConfig(duration_s=args.duration, seed=args.seed)
+    sim = SimConfig(duration_s=args.duration, seed=args.seed, implant_months=args.months,
+                    dead_channels=tuple(int(c) for c in args.dead.split(",") if c))
     chip = ChipConfig(n_ch=sim.rows * sim.cols)
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
@@ -82,6 +85,8 @@ def main():
         decoding={k: {kk: vv for kk, vv in v.items() if kk not in ("pred", "model")}
                   for k, v in dec.items() if isinstance(v, dict)},
     )
+    curve = evaluate.channel_curve(dbg["sbp"], tk, chip)
+    summary["decoding_vs_channels"] = {str(k): v for k, v in curve.items()}
     sa = evaluate.sens_by_amplitude(stats)
     summary["sensitivity_by_amplitude"] = {f">={a}uV": v for a, v in sa.items()}
     with open(os.path.join(out, "summary.json"), "w") as f:
@@ -108,7 +113,9 @@ def main():
           f"(x{raw_bps / up_bps:.0f} reduction; spikes alone {spk_bps / 1e3:.1f} kbit/s)")
     print("sensitivity by unit amplitude: " + "  ".join(f">={a} uV {v:.3f}" for a, v in sa.items()))
     for k in [k for k in dec if isinstance(dec[k], dict)]:
-        print(f"decode velocity from {k:15s}: R2 vx={dec[k]['r2_vx']:.2f} vy={dec[k]['r2_vy']:.2f}")
+        print(f"decode velocity from {k:22s}: R2 vx={dec[k]['r2_vx']:.2f} vy={dec[k]['r2_vy']:.2f}")
+
+    print("Kalman R2 (SBP) vs channels: " + "  ".join(f"{k}:{m:.2f}" for k, (m, sd) in curve.items()))
 
     if not args.no_plots:
         import plots

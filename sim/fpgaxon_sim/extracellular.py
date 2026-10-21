@@ -164,6 +164,7 @@ def synthesize(pop, spikes_t, spikes_n, beta, task, cfg, fs, rng):
     n = int(round(cfg.duration_s * fs))
     sites = pop["sites"]
     a0 = cfg.amp0_uv * np.exp(cfg.amp0_sigma * rng.standard_normal(len(pop["pos"])))
+    a0 *= (1.0 - cfg.amp_decline_per_month) ** cfg.implant_months
     amp = amplitude_matrix(pop["pos"], sites, cfg, a0)
     n_neur = len(pop["pos"])
     tlen = int(TEMPLATE_MS * 1e-3 * fs)
@@ -255,6 +256,10 @@ def synthesize(pop, spikes_t, spikes_n, beta, task, cfg, fs, rng):
     art_gain = rng.uniform(1 - cfg.artifact_mismatch, 1 + cfg.artifact_mismatch, n_ch)[:, None]
 
     common = _bandnoise(n, fs, 10.0, 7000.0, cfg.common_uv, rng)   # reference / EMG, same on all channels
+    for ch in cfg.dead_channels:       # broken site: only the amplifier's own noise and pickup remain
+        spikes_uv[ch] = 0.0
+        lfp[ch] = 0.0
+        hash_[ch] = 0.0
 
     total = (spikes_uv + lfp + hash_ + thermal + cfg.mains_uv * mains[None, :] + offset
              + art_gain * (art + common)[None, :])

@@ -69,6 +69,11 @@ class SimConfig:
     far_beta_mod: float = 0.2        # ... with the beta rhythm
     far_pd_clust_um: float = 400.0   # PD clustering length scale
 
+    # --- Chronic implant (Chestek 2011: -2.4 %/month amplitude; electrode loss) ---
+    implant_months: float = 0.0
+    amp_decline_per_month: float = 0.024
+    dead_channels: tuple = ()        # electrodes that record only amplifier noise
+
     # --- Spike amplitude dynamics ---
     burst_depl: float = 0.2          # amplitude loss per spike within a burst
     burst_tau_ms: float = 20.0       # recovery time constant

@@ -130,4 +130,4 @@ All testbenches run on Verilator (`--binary --timing`). `make lint` lints the fu
 - The distant population is modelled as shells of Poisson sources, not as simulated neurons. Neighbouring channels do not share distant sources, so CAR here only removes the explicitly common noise.
 - The false-event metric counts every crossing not caused by a nearby simulated unit as false. Some of those are real spikes of distant cells.
 - Decoding uses 16 channels. Real decoders use about 100, and Carmena (2003) found more than 30 neurons are needed for good predictions, so these R² values are a lower bound for the approach.
-- No chronic effects yet: no amplitude decline over months, no electrode loss, no day-to-day tuning drift.
+- Chronic effects are limited to a uniform amplitude decline (`--months`, 2.4% per month, Chestek 2011) and dead electrodes (`--dead`). There is no tuning drift between days and no gliosis-specific change of waveform or impedance.

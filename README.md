@@ -42,6 +42,8 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | iCE40 UP5K usage | 60% logic cells, 19/30 block RAMs, 0 DSPs |
 | Timing | 24 MHz achieved, 12 MHz required |
 | RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure |
+| Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
+| Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
 | Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
 
 With 16 channels, threshold crossings alone decode poorly (R² ≈ 0.0 / 0.2), while spike-band power, which also captures the many small distant units, decodes well. This matches Nason et al. (2020) and is why the chip sends SBP.
