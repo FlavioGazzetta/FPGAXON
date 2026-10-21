@@ -14,8 +14,8 @@ module fpgaxon_core #(
 
   input logic clk,
   input logic rst_n,
-  input logic [7:0] thr_mult,
-  input logic car_en, // common-average reference
+  input logic cmd_valid, // downlink bytes (COBS frames, see cmd_dec.sv)
+  input logic [7:0] cmd_data,
 
   input logic s_valid,
   output logic s_ready,
@@ -31,6 +31,7 @@ module fpgaxon_core #(
   output logic [15:0] lfp_overruns,
   output logic [15:0] sbp_overruns,
   output logic [15:0] car_overruns,
+  output logic [7:0] cmd_errors,
   output logic spike_strobe // one clock per detected spike
 
 );
@@ -72,7 +73,36 @@ module fpgaxon_core #(
   logic [15:0] sbp_rdata;
   logic [CH_W:0] sbp_raddr;
 
+  logic [7:0] thr_mult;
+  logic car_en;
+  logic lfp_en;
+  logic sbp_en;
+  logic spk_en;
+  logic [15:0] ch_mask;
+  logic ack_req;
+  logic [7:0] ack_addr;
+  logic [7:0] ack_data;
+  logic ev_keep;
+
   assign spike_strobe = ev_valid;
+  assign ev_keep = ev_valid && spk_en && ch_mask[ev_chan];
+
+  cmd_dec cmd (
+    .clk(clk),
+    .rst_n(rst_n),
+    .s_valid(cmd_valid),
+    .s_data(cmd_data),
+    .thr_mult(thr_mult),
+    .car_en(car_en),
+    .lfp_en(lfp_en),
+    .sbp_en(sbp_en),
+    .spk_en(spk_en),
+    .ch_mask(ch_mask),
+    .ack_req(ack_req),
+    .ack_addr(ack_addr),
+    .ack_data(ack_data),
+    .cmd_errors(cmd_errors)
+  );
 
   car #(
     .N_CH(N_CH),
@@ -134,7 +164,7 @@ module fpgaxon_core #(
   ) event_fifo (
     .clk(clk),
     .rst_n(rst_n),
-    .wr_en(ev_valid),
+    .wr_en(ev_keep),
     .din({ev_ts, 4'(ev_chan), ev_peak}),
     .rd_en(fifo_rd),
     .dout(fifo_dout),
@@ -170,6 +200,11 @@ module fpgaxon_core #(
     .lfp_seq(lfp_seq),
     .lfp_raddr(lfp_raddr),
     .lfp_rdata(lfp_rdata),
+    .ack_req(ack_req),
+    .ack_addr(ack_addr),
+    .ack_data(ack_data),
+    .lfp_en(lfp_en),
+    .sbp_en(sbp_en),
     .sbp_done(sbp_done),
     .sbp_seq(sbp_seq),
     .sbp_raddr(sbp_raddr),

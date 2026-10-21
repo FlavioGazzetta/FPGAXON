@@ -2,6 +2,7 @@
 set_io -nowarn clk 35
 set_io -nowarn btn_n 10
 set_io -nowarn uart_txd 9
+set_io -nowarn uart_rxd 6
 set_io -nowarn led_r_n 11
 set_io -nowarn led_g_n 37
 set_io -nowarn afe_cs_n 4

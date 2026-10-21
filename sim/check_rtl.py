@@ -35,6 +35,10 @@ def main():
         data = bytes(int(line, 16) for line in f if line.strip())
     rtl_ev, rtl_lfp, rtl_sbp, st = packets.parse(data, chip.n_ch)
     bad = st["crc_errors"] + st["bad_frames"]
+    want_acks = [(0x01, 0x0E)] if args.nocar else []
+    if st["acks"] != want_acks:
+        print(f"  MISMATCH in downlink ACKs: {st['acks']} expected {want_acks}")
+        bad += 1
 
     ok = True
     print(f"frames: {n_frames}   uplink bytes: {len(data)}   packets: {st['packets']}   "

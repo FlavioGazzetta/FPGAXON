@@ -2,6 +2,7 @@
 //   SPIKE: 01 ch ts[31:0] peak[15:0]
 //   LFP:   02 seq[15:0] N x lfp[15:0]
 //   SBP:   03 seq[15:0] N x sbp[15:0]
+//   ACK:   04 addr data                  (a downlink register write was applied)
 // each followed by CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) of the payload.
 // m_last marks the final CRC byte, so cobs_enc can close the frame.
 module packetizer #(
@@ -21,6 +22,13 @@ module packetizer #(
   output logic [CH_W:0] lfp_raddr, // {bank, chan}
   input logic [15:0] lfp_rdata, // valid the clock after lfp_raddr
 
+  input logic ack_req,
+  input logic [7:0] ack_addr,
+  input logic [7:0] ack_data,
+
+  input logic lfp_en, // stream enables from the configuration registers
+  input logic sbp_en,
+
   input logic sbp_done,
   input logic [15:0] sbp_seq,
   output logic [CH_W:0] sbp_raddr,
@@ -37,7 +45,7 @@ module packetizer #(
 );
 
   typedef enum logic [2:0] {IDLE, POP, LOAD, SEND, WORD_READ, WORD_LOAD, CRC_LOAD, CRC_SEND} state_t;
-  typedef enum logic [1:0] {M_SPIKE, M_LFP, M_SBP} mode_t;
+  typedef enum logic [1:0] {M_SPIKE, M_LFP, M_SBP, M_ACK} mode_t;
 
   state_t state;
   state_t next_state;
@@ -51,6 +59,9 @@ module packetizer #(
   logic [15:0] lpend_seq;
   logic [15:0] spend_seq;
   logic [15:0] cur_seq;
+  logic apend; // an ACK is waiting
+  logic [15:0] apend_v;
+  logic take_ack;
   logic take_lfp;
   logic take_sbp;
   logic last_byte;
@@ -59,11 +70,12 @@ module packetizer #(
   logic [15:0] crc_n;
   logic xfer;
 
-  assign take_lfp = state == IDLE && lpend; // LFP and SBP first -> their buffers are only double-buffered
-  assign take_sbp = state == IDLE && !lpend && spend;
+  assign take_ack = state == IDLE && apend; // ACKs are rare and short
+  assign take_lfp = state == IDLE && !apend && lpend; // LFP and SBP next -> their buffers are only double-buffered
+  assign take_sbp = state == IDLE && !apend && !lpend && spend;
   assign xfer = m_valid && m_ready;
   assign last_byte = m_ready && nbytes == 4'd1;
-  assign more_words = mode != M_SPIKE && wch != (CH_W+1)'(N_CH);
+  assign more_words = (mode == M_LFP || mode == M_SBP) && wch != (CH_W+1)'(N_CH);
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -76,7 +88,7 @@ module packetizer #(
   always_comb begin
     next_state = state;
     case (state)
-      IDLE: next_state = (lpend || spend) ? SEND : (!fifo_empty ? POP : IDLE);
+      IDLE: next_state = (apend || lpend || spend) ? SEND : (!fifo_empty ? POP : IDLE);
       POP: next_state = LOAD;
       LOAD: next_state = SEND;
       SEND: next_state = last_byte ? (more_words ? WORD_READ : CRC_LOAD) : SEND;
@@ -114,7 +126,11 @@ module packetizer #(
   always_ff @(posedge clk) begin
     case (state)
       IDLE: begin
-        if (lpend || spend) begin // header -> type seq
+        if (apend) begin // 04 addr data
+          sh <= {8'h04, apend_v, 40'h0};
+          nbytes <= 4'd3;
+          mode <= M_ACK;
+        end else if (lpend || spend) begin // header -> type seq
           sh <= {lpend ? 8'h02 : 8'h03, lpend ? lpend_seq : spend_seq, 40'h0};
           nbytes <= 4'd3;
           mode <= lpend ? M_LFP : M_SBP;
@@ -150,14 +166,21 @@ module packetizer #(
     if (!rst_n) begin
       lpend <= 1'b0;
       spend <= 1'b0;
+      apend <= 1'b0;
     end else begin
-      if (lfp_done) begin
+      if (ack_req) begin
+        apend <= 1'b1;
+        apend_v <= {ack_addr, ack_data};
+      end else if (take_ack) begin
+        apend <= 1'b0;
+      end
+      if (lfp_done && lfp_en) begin
         lpend <= 1'b1;
         lpend_seq <= lfp_seq;
       end else if (take_lfp) begin
         lpend <= 1'b0;
       end
-      if (sbp_done) begin
+      if (sbp_done && sbp_en) begin
         spend <= 1'b1;
         spend_seq <= sbp_seq;
       end else if (take_sbp) begin
@@ -171,10 +194,10 @@ module packetizer #(
       lfp_overruns <= '0;
       sbp_overruns <= '0;
     end else begin
-      if (lfp_done && lpend && !take_lfp && lfp_overruns != '1) begin
+      if (lfp_done && lfp_en && lpend && !take_lfp && lfp_overruns != '1) begin
         lfp_overruns <= lfp_overruns + 1'b1;
       end
-      if (sbp_done && spend && !take_sbp && sbp_overruns != '1) begin
+      if (sbp_done && sbp_en && spend && !take_sbp && sbp_overruns != '1) begin
         sbp_overruns <= sbp_overruns + 1'b1;
       end
     end

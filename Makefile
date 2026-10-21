@@ -4,8 +4,8 @@ VERILATOR ?= verilator
 OUT       := out
 BUILD     := syn/build
 
-CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/car.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/top/fpgaxon_core.sv
-TOP_RTL   := $(CORE_RTL) rtl/afe/afe_spi_master.sv rtl/link/uart_tx.sv rtl/top/fpgaxon_top.sv
+CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/car.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/link/cmd_dec.sv rtl/top/fpgaxon_core.sv
+TOP_RTL   := $(CORE_RTL) rtl/afe/afe_spi_master.sv rtl/link/uart_rx.sv rtl/link/uart_tx.sv rtl/top/fpgaxon_top.sv
 
 VFLAGS    := -sv --timing --timescale 1ns/1ps --assert -Wno-fatal -Wno-MULTITOP
 
@@ -14,13 +14,14 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check test spi uart host synth blender clean
+.PHONY: all lint sim rtl check test spi uart cmd host synth blender clean
 
 all: lint test synth blender
 
 lint:
 	$(VERILATOR) --lint-only $(VFLAGS) --top-module fpgaxon_top $(TOP_RTL)
-	@echo "lint clean"
+	yosys -q -p "read_verilog -sv $(TOP_RTL); hierarchy -top fpgaxon_top"
+	@echo "lint clean (Verilator + Yosys parse)"
 
 sim: $(OUT)/samples.hex
 $(OUT)/samples.hex: $(wildcard sim/*.py sim/fpgaxon_sim/*.py)
@@ -43,11 +44,15 @@ uart:
 	$(call vbuild,tb_uart_tx,tb/tb_uart_tx.sv rtl/link/uart_tx.sv)
 	$(OUT)/obj_tb_uart_tx/tb_uart_tx
 
+cmd:
+	$(call vbuild,tb_cmd,tb/tb_cmd.sv rtl/link/uart_rx.sv rtl/link/cmd_dec.sv)
+	$(OUT)/obj_tb_cmd/tb_cmd
+
 host: check
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
 
-test: check spi uart host
+test: check spi uart cmd host
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)

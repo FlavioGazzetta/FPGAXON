@@ -13,6 +13,8 @@ Sources:
 
   --corrupt 1e-3   flip random bits at this rate per byte, to see the link recover
   --decoder out/decoder.npz
+  --set thr=96 --set ctrl=0x0F --set mask=0x00FF   (with --serial) configure the chip first;
+                                                   each write is confirmed by an ACK packet
 
 Exit status is 0 when the stream parsed with no CRC errors (or, with --corrupt,
 when every damaged packet was caught and the parser kept going).
@@ -71,6 +73,8 @@ class StreamParser:
                 pk = int.from_bytes(body[6:8], "big", signed=True)
                 out.append(("spike", ts, body[1], pk))
                 self.stats["spikes"] += 1
+            elif t == packets.T_ACK and len(body) == 3:
+                out.append(("ack", body[1], body[2]))
             elif t in (packets.T_LFP, packets.T_SBP) and len(body) == 3 + 2 * self.n_ch:
                 seq = int.from_bytes(body[1:3], "big")
                 kind = "lfp" if t == packets.T_LFP else "sbp"
@@ -121,10 +125,30 @@ class OnlineKalman:
         return self.x[:2]
 
 
+def config_frames(sets):
+    """['thr=96', 'mask=0x00ff'] -> downlink frames (packets.write_command)."""
+    out = []
+    for item in sets:
+        k, v = item.split("=")
+        v = int(v, 0)
+        if k == "thr":
+            out.append(packets.write_command(packets.REG_THR, v))
+        elif k == "ctrl":
+            out.append(packets.write_command(packets.REG_CTRL, v))
+        elif k == "mask":
+            out += [packets.write_command(packets.REG_MASK_LO, v & 255),
+                    packets.write_command(packets.REG_MASK_HI, v >> 8)]
+        else:
+            raise SystemExit(f"unknown register {k}")
+    return out
+
+
 def read_source(args):
     if args.serial:
         import serial  # pyserial
         s = serial.Serial(args.serial, args.baud, timeout=0.1)
+        for fr in config_frames(args.set):
+            s.write(fr)
         while True:
             yield s.read(4096)
     elif args.hex:
@@ -153,6 +177,8 @@ def main():
     ap.add_argument("--corrupt", type=float, default=0.0, help="bit-flip probability per byte")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--set", action="append", default=[], metavar="REG=VALUE",
+                    help="thr, ctrl or mask; needs --serial")
     args = ap.parse_args()
 
     rng = np.random.default_rng(args.seed)
@@ -168,6 +194,8 @@ def main():
             n_hit += len(hit)
             chunk = bytes(b)
         for pkt in parser.feed(chunk):
+            if pkt[0] == "ack":
+                print(f"\nchip acknowledged register {pkt[1]:02x} = {pkt[2]:02x}")
             if kal is not None and pkt[0] == "sbp":
                 v = kal.add_sbp(pkt[2])
                 if v is not None and args.serial and not args.quiet:

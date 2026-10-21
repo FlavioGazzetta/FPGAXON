@@ -5,6 +5,10 @@ Payload (big-endian fields), followed by CRC-16/CCITT-FALSE of the payload:
                                                      peak = signed min of the spike band
   LFP    02 | seq[15:0] | N x lfp[15:0]            500 S/s, one int16 per channel
   SBP    03 | seq[15:0] | N x sbp[15:0]            100 S/s, spike-band power per channel
+  ACK    04 | addr | data                          a downlink register write was applied
+
+Downlink (host -> chip, same framing): 10 | addr | data  writes a register
+  (00 thr_mult, 01 ctrl = CAR|LFP<<1|SBP<<2|spikes<<3, 02/03 spike channel mask).
 
 Each packet is COBS encoded and terminated by a single 00 byte, so a receiver
 that loses or corrupts bytes resynchronises at the next 00, and the CRC rejects
@@ -12,7 +16,9 @@ damaged packets.
 """
 import numpy as np
 
-T_SPIKE, T_LFP, T_SBP = 0x01, 0x02, 0x03
+T_SPIKE, T_LFP, T_SBP, T_ACK = 0x01, 0x02, 0x03, 0x04
+CMD_WRITE = 0x10
+REG_THR, REG_CTRL, REG_MASK_LO, REG_MASK_HI = 0x00, 0x01, 0x02, 0x03
 
 
 def crc16(data, crc=0xFFFF):
@@ -57,6 +63,11 @@ def frame_packet(payload):
     return cobs_encode(bytes(payload) + bytes([c >> 8, c & 255]))
 
 
+def write_command(addr, data):
+    """Downlink frame that sets one configuration register (rtl/link/cmd_dec.sv)."""
+    return frame_packet(bytes([CMD_WRITE, addr & 255, data & 255]))
+
+
 def spike_packet(ts, ch, pk):
     pk &= 0xFFFF
     return frame_packet(bytes([T_SPIKE, ch, (ts >> 24) & 255, (ts >> 16) & 255,
@@ -67,7 +78,7 @@ def parse(data, n_ch):
     """Returns (events (n,3) [ts,ch,pk] sorted, lfp dict seq->int16[n_ch],
     sbp dict seq->uint16[n_ch], stats dict(packets, crc_errors, bad_frames))."""
     ev, lfp, sbp = [], {}, {}
-    st = dict(packets=0, crc_errors=0, bad_frames=0)
+    st = dict(packets=0, crc_errors=0, bad_frames=0, acks=[])
     frames = bytes(data).split(b"\x00")
     if frames and frames[-1] == b"":
         frames = frames[:-1]
@@ -89,6 +100,8 @@ def parse(data, n_ch):
         if t == T_SPIKE and len(body) == 8:
             ev.append((int.from_bytes(body[2:6], "big"), body[1],
                        int.from_bytes(body[6:8], "big", signed=True)))
+        elif t == T_ACK and len(body) == 3:
+            st["acks"].append((body[1], body[2]))
         elif t in (T_LFP, T_SBP) and len(body) == L:
             seq = int.from_bytes(body[1:3], "big")
             if t == T_LFP:

@@ -20,7 +20,11 @@ module tb_core;
   logic [15:0] lfp_ovr;
   logic [15:0] sbp_ovr;
   logic [15:0] car_ovr;
-  logic car_en;
+  logic cmd_valid = 1'b0;
+  logic [7:0] cmd_data = '0;
+  logic [7:0] cmd_err;
+  logic [7:0] nocar_cmd [7] = '{8'h05, 8'h10, 8'h01, 8'h0E, 8'h5D, 8'h01, 8'h00}; // write ctrl = 0E (CAR off)
+  logic cfg_done = 1'b0;
   logic spike;
 
   string fin_name;
@@ -42,8 +46,8 @@ module tb_core;
   ) dut (
     .clk(clk),
     .rst_n(rst_n),
-    .thr_mult(8'd107),
-    .car_en(car_en),
+    .cmd_valid(cmd_valid),
+    .cmd_data(cmd_data),
     .s_valid(s_valid),
     .s_ready(s_ready),
     .s_chan(s_chan),
@@ -56,6 +60,7 @@ module tb_core;
     .lfp_overruns(lfp_ovr),
     .sbp_overruns(sbp_ovr),
     .car_overruns(car_ovr),
+    .cmd_errors(cmd_err),
     .spike_strobe(spike)
   );
 
@@ -63,7 +68,7 @@ module tb_core;
     if (!$value$plusargs("samples=%s", fin_name)) fin_name = "out/samples.hex";
     if (!$value$plusargs("out=%s", fout_name)) fout_name = "out/rtl_out.hex";
     stall = $test$plusargs("stall");
-    car_en = !$test$plusargs("nocar");
+
     if ($test$plusargs("vcd")) begin
       $dumpfile("tb_core.vcd");
       $dumpvars(0, tb_core);
@@ -77,10 +82,21 @@ module tb_core;
     repeat (5) @(posedge clk);
     @(negedge clk);
     rst_n = 1'b1;
+    if ($test$plusargs("nocar")) begin // configure over the downlink before any sample arrives
+      foreach (nocar_cmd[i]) begin
+        @(negedge clk);
+        cmd_valid = 1'b1;
+        cmd_data = nocar_cmd[i];
+      end
+      @(negedge clk);
+      cmd_valid = 1'b0;
+      repeat (4) @(negedge clk);
+    end
+    cfg_done = 1'b1;
   end
 
   always @(posedge clk) begin // next sample as soon as the current one is taken
-    if (rst_n && !done && (!s_valid || s_ready)) begin
+    if (rst_n && cfg_done && !done && (!s_valid || s_ready)) begin
       if ($fscanf(fin, "%h\n", smp) == 1) begin
         s_valid <= 1'b1;
         s_data <= smp;
@@ -109,8 +125,8 @@ module tb_core;
   initial begin
     wait (done);
     repeat (20000) @(posedge clk); // drain the FIFO and the last LFP frame
-    $display("tb_core: %0d samples (%0d frames), %0d spikes, %0d bytes out, ev_overflows=%0d lfp_overruns=%0d sbp_overruns=%0d car_overruns=%0d",
-             n_samples, frame, n_spikes, n_bytes, ev_ovf, lfp_ovr, sbp_ovr, car_ovr);
+    $display("tb_core: %0d samples (%0d frames), %0d spikes, %0d bytes out, ev_overflows=%0d lfp_overruns=%0d sbp_overruns=%0d car_overruns=%0d cmd_errors=%0d",
+             n_samples, frame, n_spikes, n_bytes, ev_ovf, lfp_ovr, sbp_ovr, car_ovr, cmd_err);
     $fclose(fout);
     $finish;
   end

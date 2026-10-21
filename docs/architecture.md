@@ -73,6 +73,18 @@ Payload fields are big-endian. Each payload is followed by its CRC-16/CCITT-FALS
 
 LFP and SBP frames take priority over spikes, because they are periodic and only double-buffered. A receiver that loses or corrupts bytes discards that packet (CRC) and is back in sync at the next `00` (COBS). The host receiver (`host/receiver.py --corrupt`) demonstrates this.
 
+### Downlink (`rtl/link/uart_rx.sv`, `rtl/link/cmd_dec.sv`)
+
+Commands use the uplink's framing: payload + CRC-16, COBS encoded, ending in `00`. A register write is `10 addr data`. Frames with a bad CRC, a broken COBS code or an unknown layout are dropped and counted in `cmd_errors`, so line noise cannot reconfigure the implant. Every accepted write is answered with an ACK packet (`04 addr data`).
+
+| Register | Reset | Meaning |
+|---|---|---|
+| 00 thr_mult | 107 | threshold = thr_mult/16 x median abs(hp), 107 = 4.5σ |
+| 01 ctrl | 0F | bit 0 CAR, bit 1 LFP, bit 2 SBP, bit 3 spike events |
+| 02 / 03 ch_mask | FFFF | spike events per channel |
+
+`tb/tb_cmd.sv` drives the UART line with valid writes mixed with corrupted, junk and truncated frames. `tb_core +nocar` reconfigures the core over this path before streaming.
+
 ### Data rates
 
 | | Rate |
@@ -93,10 +105,10 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 
 | Resource | Used |
 |---|---|
-| Logic cells | 2623 / 5280 (49%) |
+| Logic cells | 3186 / 5280 (60%) |
 | Block RAM (4 kbit) | 19 / 30 |
 | DSP blocks | 0 / 8 |
-| Max frequency | 27 MHz (12 MHz required) |
+| Max frequency | 24 MHz (12 MHz required) |
 
 **Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 
@@ -106,9 +118,9 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 2. `tb/tb_core.sv` replays the same ADC samples through the RTL and records the byte stream.
 3. `sim/check_rtl.py` decodes it (COBS, CRC) and requires spike events, LFP and SBP frames to match exactly. It passes with CAR on and off, and with random output backpressure (`make check PLUSARGS="+nocar +stall"`).
 4. `tb/tb_afe_spi.sv` runs the SPI master against a behavioural RHD2216. The model has the two-command pipeline, registers, the "INTAN" ROM and a calibration window. The testbench checks the init sequence, the register values, the wait before CALIBRATE, the 9 dummy commands, the CS-high time, and the tagging and order of every sample.
-5. `tb/tb_uart_tx.sv` decodes the UART line back into bytes, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
+5. `tb/tb_uart_tx.sv` decodes the UART line back into bytes. `tb/tb_cmd.sv` checks the downlink, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
 
-All testbenches run on Verilator (`--binary --timing`), and `make lint` lints the full design.
+All testbenches run on Verilator (`--binary --timing`). `make lint` lints the full design with Verilator and checks that Yosys parses it.
 
 ## Model assumptions and limitations
 

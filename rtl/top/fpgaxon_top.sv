@@ -3,6 +3,7 @@ module fpgaxon_top (
   input logic clk, // 12 MHz
   input logic btn_n,
   output logic uart_txd, // 1 Mbaud to the host
+  input logic uart_rxd, // configuration commands from the host
   output logic led_r_n, // flashes on spikes
   output logic led_g_n, // heartbeat
 
@@ -36,9 +37,10 @@ module fpgaxon_top (
   logic [15:0] lfp_ovr;
   logic [15:0] sbp_ovr;
   logic [15:0] car_ovr;
-  logic car_en;
-
-  assign car_en = 1'b1;
+  logic cmd_valid;
+  logic [7:0] cmd_data;
+  logic [7:0] cmd_err;
+  logic rx_ferr;
   logic spike;
 
   logic [19:0] spike_led = '0; // ~87 ms flash at 12 MHz
@@ -81,8 +83,8 @@ module fpgaxon_top (
   ) core (
     .clk(clk),
     .rst_n(rst_n),
-    .thr_mult(8'd107), // 6.69 * median |hp| -> 4.5 sigma
-    .car_en(car_en),
+    .cmd_valid(cmd_valid),
+    .cmd_data(cmd_data),
     .s_valid(smp_valid),
     .s_ready(smp_ready),
     .s_chan(smp_chan),
@@ -95,7 +97,19 @@ module fpgaxon_top (
     .lfp_overruns(lfp_ovr),
     .sbp_overruns(sbp_ovr),
     .car_overruns(car_ovr),
+    .cmd_errors(cmd_err),
     .spike_strobe(spike)
+  );
+
+  uart_rx #(
+    .CLKS_PER_BIT(12)
+  ) urx (
+    .clk(clk),
+    .rst_n(rst_n),
+    .rx(uart_rxd),
+    .m_valid(cmd_valid),
+    .m_data(cmd_data),
+    .frame_err(rx_ferr)
   );
 
   uart_tx #(
