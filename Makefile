@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check test spi uart cmd host synth blender anim clean
+.PHONY: all lint sim rtl check test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -48,11 +48,19 @@ cmd:
 	$(call vbuild,tb_cmd,tb/tb_cmd.sv rtl/link/uart_rx.sv rtl/link/cmd_dec.sv)
 	$(OUT)/obj_tb_cmd/tb_cmd
 
+# full chip through its pins: replay simulated data over the UART (hardware-in-the-loop path)
+TOP_FRAMES ?= 6000
+top: $(OUT)/samples.hex
+	$(call vbuild,tb_top,tb/tb_top.sv $(TOP_RTL))
+	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --write-hex $(OUT)/downlink.hex
+	$(OUT)/obj_tb_top/tb_top +in=$(OUT)/downlink.hex +out=$(OUT)/top_out.hex
+	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --check $(OUT)/top_out.hex
+
 host: check
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
 
-test: check spi uart cmd host
+test: check spi uart cmd host top
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)

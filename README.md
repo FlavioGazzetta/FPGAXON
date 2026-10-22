@@ -28,6 +28,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
    - spike-band power (mean |x| per 10 ms per channel), the most informative low-power feature for decoding
    - packetizer with CRC-16 per packet and COBS framing, so the host resynchronises after any corrupted byte
    - downlink: threshold, CAR, stream enables and channel mask are set by CRC-checked commands over the UART, each acknowledged
+   - replay mode: ADC frames can come over the downlink instead of the front end, for hardware-in-the-loop tests
 4. **Host** ([host/](host)). Receiver that checks and decodes the stream live from the UART (or a recording), and a Kalman filter that decodes hand velocity from the chip's output.
 5. **Implant model** ([blender/](blender)). Brain, skull, scalp, implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
 
@@ -39,9 +40,9 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | Common-average reference | false events 3x lower (0.25 → 0.08 /s per channel), threshold 10% lower |
 | Bandwidth | 5.12 Mbit/s raw to 204 kbit/s uplink (25x less), within BLE throughput |
 | Velocity decoding (held-out, 16 channels, Kalman filter) | R² = 0.56 (x), 0.76 (y) from spike-band power; 0.53 / 0.79 from spikes + SBP + LFP |
-| iCE40 UP5K usage | 60% logic cells, 19/30 block RAMs, 0 DSPs |
-| Timing | 24 MHz achieved, 12 MHz required |
-| RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure |
+| iCE40 UP5K usage | 62% logic cells, 20/30 block RAMs, 0 DSPs |
+| Timing | 28 MHz achieved, 12 MHz required |
+| RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure; full chip through its UART pins (replay) bit-exact on 6,000 frames |
 | Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
 | Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
 | Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
@@ -77,11 +78,13 @@ pip install -r sim/requirements.txt
 
 make sim       # brain model + bit-exact chip model + decoders -> out/ (about 45 s)
 make check     # RTL testbench on the simulated data, compared with the Python model
-make test      # check + SPI/Intan, UART, downlink and host-receiver tests
+make test      # check + SPI/Intan, UART, downlink, host-receiver and full-chip replay tests
 make lint      # Verilator lint of the whole design
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
 make blender   # build the 3D scene and render stills -> out/renders/ (about 1.5 min)
 ```
+
+On an iCEBreaker without a front end, `python3 host/hil.py --samples out/samples.hex --serial /dev/ttyUSB1` replays the simulated recording through the chip and checks its output bit for bit (`make top` runs the same test in simulation).
 
 Variants: `make check PLUSARGS="+nocar +stall"` switches CAR off over the downlink and adds random output backpressure. `python3 host/receiver.py --serial /dev/ttyUSB1 --decoder out/decoder.npz --set thr=96` configures and decodes a live board.
 
@@ -105,7 +108,8 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 - [x] Noise estimator that is robust to large spikes
 - [x] Common-average reference, spike-band power
 - [x] Intan RHD2000 protocol (init, calibration, two-command pipeline)
-- [ ] Hardware-in-the-loop: replay simulated neural data into the FPGA on an iCEBreaker board
+- [x] Hardware-in-the-loop path: replay simulated data into the chip over the UART (`host/hil.py`), verified in simulation through the chip's pins
+- [ ] Run it on an iCEBreaker board
 - [ ] Bluetooth LE uplink: BLE module fed by the packetizer
 - [x] Downlink for configuration (threshold, CAR, stream enables, channel mask)
 - [ ] On-chip spike sorting or waveform features

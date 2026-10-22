@@ -81,7 +81,10 @@ Commands use the uplink's framing: payload + CRC-16, COBS encoded, ending in `00
 |---|---|---|
 | 00 thr_mult | 107 | threshold = thr_mult/16 x median abs(hp), 107 = 4.5σ |
 | 01 ctrl | 0F | bit 0 CAR, bit 1 LFP, bit 2 SBP, bit 3 spike events |
+| 01 ctrl bit 4 | 0 | replay: samples come from the downlink instead of the front end |
 | 02 / 03 ch_mask | FFFF | spike events per channel |
+
+**Replay (hardware in the loop).** In replay mode, a frame `20 | 16 x int16` is written into one bank of a double-buffered byte RAM. Only when its CRC is good is it handed to the core as channels 0..15, while the next frame arrives in the other bank. Front-end samples are discarded meanwhile. The DSP is driven by the data, not by the sample clock, so a replay at 1/7 of real time (1 Mbaud) gives exactly the real-time result. `host/hil.py` builds the stream and checks the chip's answer. `tb/tb_top.sv` runs it through the pins of `fpgaxon_top` (`make top`).
 
 `tb/tb_cmd.sv` drives the UART line with valid writes mixed with corrupted, junk and truncated frames. `tb_core +nocar` reconfigures the core over this path before streaming.
 
@@ -105,10 +108,10 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 
 | Resource | Used |
 |---|---|
-| Logic cells | 3186 / 5280 (60%) |
-| Block RAM (4 kbit) | 19 / 30 |
+| Logic cells | 3285 / 5280 (62%) |
+| Block RAM (4 kbit) | 20 / 30 |
 | DSP blocks | 0 / 8 |
-| Max frequency | 24 MHz (12 MHz required) |
+| Max frequency | 28 MHz (12 MHz required) |
 
 **Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 
@@ -118,7 +121,8 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 2. `tb/tb_core.sv` replays the same ADC samples through the RTL and records the byte stream.
 3. `sim/check_rtl.py` decodes it (COBS, CRC) and requires spike events, LFP and SBP frames to match exactly. It passes with CAR on and off, and with random output backpressure (`make check PLUSARGS="+nocar +stall"`).
 4. `tb/tb_afe_spi.sv` runs the SPI master against a behavioural RHD2216. The model has the two-command pipeline, registers, the "INTAN" ROM and a calibration window. The testbench checks the init sequence, the register values, the wait before CALIBRATE, the 9 dummy commands, the CS-high time, and the tagging and order of every sample.
-5. `tb/tb_uart_tx.sv` decodes the UART line back into bytes. `tb/tb_cmd.sv` checks the downlink, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
+5. `tb/tb_top.sv` tests the whole board top level through its pins only. It sends replay-mode commands and 6,000 sample frames on `uart_rxd`, decodes `uart_txd`, and `host/hil.py --check` requires a bit-exact match with the model.
+6. `tb/tb_uart_tx.sv` decodes the UART line back into bytes. `tb/tb_cmd.sv` checks the downlink, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
 
 All testbenches run on Verilator (`--binary --timing`). `make lint` lints the full design with Verilator and checks that Yosys parses it.
 

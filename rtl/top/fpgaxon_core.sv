@@ -83,11 +83,29 @@ module fpgaxon_core #(
   logic [7:0] ack_addr;
   logic [7:0] ack_data;
   logic ev_keep;
+  logic replay_en;
+  logic r_valid;
+  logic r_ready;
+  logic [CH_W-1:0] r_chan;
+  logic [15:0] r_data;
+  logic i_valid; // sample source: front end, or the downlink in replay mode
+  logic i_ready;
+  logic [CH_W-1:0] i_chan;
+  logic [15:0] i_data;
+
+  assign i_valid = replay_en ? r_valid : s_valid;
+  assign i_chan = replay_en ? r_chan : s_chan;
+  assign i_data = replay_en ? r_data : s_data;
+  assign r_ready = replay_en && i_ready;
+  assign s_ready = replay_en ? 1'b1 : i_ready; // front-end samples are discarded while replaying
 
   assign spike_strobe = ev_valid;
   assign ev_keep = ev_valid && spk_en && ch_mask[ev_chan];
 
-  cmd_dec cmd (
+  cmd_dec #(
+    .N_CH(N_CH),
+    .CH_W(CH_W)
+  ) cmd (
     .clk(clk),
     .rst_n(rst_n),
     .s_valid(cmd_valid),
@@ -98,6 +116,11 @@ module fpgaxon_core #(
     .sbp_en(sbp_en),
     .spk_en(spk_en),
     .ch_mask(ch_mask),
+    .replay_en(replay_en),
+    .m_valid(r_valid),
+    .m_ready(r_ready),
+    .m_chan(r_chan),
+    .m_data(r_data),
     .ack_req(ack_req),
     .ack_addr(ack_addr),
     .ack_data(ack_data),
@@ -111,10 +134,10 @@ module fpgaxon_core #(
     .clk(clk),
     .rst_n(rst_n),
     .en(car_en),
-    .s_valid(s_valid),
-    .s_ready(s_ready),
-    .s_chan(s_chan),
-    .s_data(s_data),
+    .s_valid(i_valid),
+    .s_ready(i_ready),
+    .s_chan(i_chan),
+    .s_data(i_data),
     .m_valid(c_valid),
     .m_ready(c_ready),
     .m_chan(c_chan),

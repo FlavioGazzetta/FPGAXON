@@ -19,6 +19,10 @@ module tb_cmd;
   logic ack_req;
   logic [7:0] ack_addr, ack_data;
   logic [7:0] cmd_errors;
+  logic replay_en;
+  logic r_valid;
+  logic [3:0] r_chan;
+  logic [15:0] r_data;
   int n_ack = 0;
   int errors = 0;
   logic [7:0] seq [N] = '{
@@ -38,7 +42,8 @@ module tb_cmd;
   cmd_dec dut (
     .clk(clk), .rst_n(rst_n), .s_valid(b_valid), .s_data(b_data),
     .thr_mult(thr_mult), .car_en(car_en), .lfp_en(lfp_en), .sbp_en(sbp_en), .spk_en(spk_en),
-    .ch_mask(ch_mask), .ack_req(ack_req), .ack_addr(ack_addr), .ack_data(ack_data),
+    .ch_mask(ch_mask), .replay_en(replay_en), .m_valid(r_valid), .m_ready(1'b1), .m_chan(r_chan),
+    .m_data(r_data), .ack_req(ack_req), .ack_addr(ack_addr), .ack_data(ack_data),
     .cmd_errors(cmd_errors));
 
   task automatic send_byte(input logic [7:0] b);

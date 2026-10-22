@@ -7,8 +7,10 @@ Payload (big-endian fields), followed by CRC-16/CCITT-FALSE of the payload:
   SBP    03 | seq[15:0] | N x sbp[15:0]            100 S/s, spike-band power per channel
   ACK    04 | addr | data                          a downlink register write was applied
 
-Downlink (host -> chip, same framing): 10 | addr | data  writes a register
-  (00 thr_mult, 01 ctrl = CAR|LFP<<1|SBP<<2|spikes<<3, 02/03 spike channel mask).
+Downlink (host -> chip, same framing):
+  10 | addr | data            writes a register (00 thr_mult,
+                              01 ctrl = CAR|LFP<<1|SBP<<2|spikes<<3|replay<<4, 02/03 spike channel mask)
+  20 | N x sample[15:0]       one frame of ADC samples, used in replay mode
 
 Each packet is COBS encoded and terminated by a single 00 byte, so a receiver
 that loses or corrupts bytes resynchronises at the next 00, and the CRC rejects
@@ -17,7 +19,7 @@ damaged packets.
 import numpy as np
 
 T_SPIKE, T_LFP, T_SBP, T_ACK = 0x01, 0x02, 0x03, 0x04
-CMD_WRITE = 0x10
+CMD_WRITE, CMD_SAMPLES = 0x10, 0x20
 REG_THR, REG_CTRL, REG_MASK_LO, REG_MASK_HI = 0x00, 0x01, 0x02, 0x03
 
 
@@ -66,6 +68,11 @@ def frame_packet(payload):
 def write_command(addr, data):
     """Downlink frame that sets one configuration register (rtl/link/cmd_dec.sv)."""
     return frame_packet(bytes([CMD_WRITE, addr & 255, data & 255]))
+
+
+def samples_command(frame):
+    """Downlink frame carrying one frame of ADC samples for replay (int16 per channel)."""
+    return frame_packet(bytes([CMD_SAMPLES]) + np.asarray(frame, ">i2").tobytes())
 
 
 def spike_packet(ts, ch, pk):

@@ -1,4 +1,6 @@
-module fpgaxon_top (
+module fpgaxon_top #(
+  parameter int BAUD_DIV = 12 // clocks per UART bit: 12 -> 1 Mbaud, 4 -> 3 Mbaud
+)(
 
   input logic clk, // 12 MHz
   input logic btn_n,
@@ -102,7 +104,7 @@ module fpgaxon_top (
   );
 
   uart_rx #(
-    .CLKS_PER_BIT(12)
+    .CLKS_PER_BIT(BAUD_DIV)
   ) urx (
     .clk(clk),
     .rst_n(rst_n),
@@ -113,7 +115,7 @@ module fpgaxon_top (
   );
 
   uart_tx #(
-    .CLKS_PER_BIT(12)
+    .CLKS_PER_BIT(BAUD_DIV)
   ) uart (
     .clk(clk),
     .rst_n(rst_n),

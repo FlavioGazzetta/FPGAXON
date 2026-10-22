@@ -1,20 +1,27 @@
 // Downlink command decoder and configuration registers.
 //
 // Commands use the same framing as the uplink: payload + CRC-16/CCITT-FALSE,
-// COBS encoded, terminated by 00. Payload of a register write:
-//   10 addr data
+// COBS encoded, terminated by 00. Payloads:
+//   10 addr data                 register write
+//   20 N x sample[15:0]          one frame of ADC samples for replay (ctrl bit 4):
+//                                hardware-in-the-loop testing without a front end
 // A frame with a bad CRC, a COBS error or an unknown layout is ignored (counted
 // in cmd_errors), so a corrupted command can never change the configuration.
 // Every accepted write raises ack_req with the register and its new value; the
-// packetizer answers with an ACK packet (04 addr data).
+// packetizer answers with an ACK packet (04 addr data). A sample frame is only
+// released (m_valid, channels 0..N-1 in order) once its CRC has been checked;
+// payload bytes go to a double-buffered RAM so the next frame can arrive meanwhile.
 //
 // Registers (reset values keep the chip in its default configuration):
 //   00 thr_mult        threshold = thr_mult/16 x median|hp|        107 (4.5 sigma)
-//   01 ctrl            bit0 CAR, bit1 LFP, bit2 SBP, bit3 spikes   0F
+//   01 ctrl            bit0 CAR, bit1 LFP, bit2 SBP, bit3 spikes,  0F
+//                      bit4 replay (samples from the downlink)
 //   02 ch_mask[7:0]    spike events per channel                    FF
 //   03 ch_mask[15:8]                                               FF
 module cmd_dec #(
-  parameter int MAX_LEN = 8 // longest accepted payload + CRC
+  parameter int N_CH = 16,
+  parameter int CH_W = 4,
+  parameter int MAX_LEN = 1 + 2*N_CH + 2 // longest accepted payload + CRC
 )(
 
   input logic clk,
@@ -29,6 +36,12 @@ module cmd_dec #(
   output logic sbp_en,
   output logic spk_en,
   output logic [15:0] ch_mask,
+  output logic replay_en,
+
+  output logic m_valid, // replayed samples
+  input logic m_ready,
+  output logic [CH_W-1:0] m_chan,
+  output logic [15:0] m_data,
 
   output logic ack_req, // one clock per accepted write
   output logic [7:0] ack_addr,
@@ -38,6 +51,7 @@ module cmd_dec #(
 );
 
   localparam int L_W = $clog2(MAX_LEN + 1);
+  localparam int B_W = $clog2(MAX_LEN);
 
   logic [7:0] code_left; // bytes left in the current COBS block
   logic block_zero; // a 00 follows the current block (code < FF)
@@ -49,6 +63,15 @@ module cmd_dec #(
   logic [15:0] crc_at2; // CRC over everything before the last two bytes
   logic [15:0] crc_prev;
   logic frame_end;
+  typedef enum logic [1:0] {R_IDLE, R_HI, R_LO, R_OUT} rstate_t;
+  rstate_t rstate;
+  logic [7:0] buf_mem [2*(1 << B_W)];
+  logic wbank;
+  logic rd_busy;
+  logic [CH_W:0] ri;
+  logic [B_W-1:0] raddr;
+  logic [7:0] rdata;
+  logic [7:0] hi;
 
   assign frame_end = s_valid && s_data == 8'h00;
 
@@ -111,6 +134,7 @@ module cmd_dec #(
           L_W'(2): b2 <= push_d;
           default: ;
         endcase
+        buf_mem[{wbank, B_W'(len)}] <= push_d;
         last2 <= last1;
         last1 <= push_d;
         crc_at2 <= crc_prev;
@@ -120,15 +144,63 @@ module cmd_dec #(
     end
   end
 
-  // a frame ends: 3-byte write + 2 CRC bytes, CRC over the first 3 must match
+  // a frame ends: CRC over all but the last two bytes must equal them
+  logic intact;
   logic good;
-  assign good = frame_end && !overflow && code_left == 8'd0 && len == L_W'(5) && b0 == 8'h10
-                && crc_at2 == {last2, last1};
+  logic good_smp;
+  assign intact = frame_end && !overflow && code_left == 8'd0 && crc_at2 == {last2, last1};
+  assign good = intact && len == L_W'(5) && b0 == 8'h10;
+  assign good_smp = intact && len == L_W'(MAX_LEN) && b0 == 8'h20 && replay_en && !rd_busy;
+
+  // replay read-out: bytes 1+2i (high) and 2+2i (low) of the bank just completed
+
+  assign rd_busy = rstate != R_IDLE;
+  assign raddr = rstate == R_HI ? B_W'(1 + 2*ri) : B_W'(2 + 2*ri);
+
+  always_ff @(posedge clk) begin
+    rdata <= buf_mem[{!wbank, raddr}];
+  end
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      rstate <= R_IDLE;
+      wbank <= 1'b0;
+      m_valid <= 1'b0;
+      ri <= '0;
+    end else begin
+      case (rstate)
+        R_IDLE: begin
+          if (good_smp) begin
+            wbank <= !wbank;
+            ri <= '0;
+            rstate <= R_HI;
+          end
+        end
+        R_HI: rstate <= R_LO; // high byte address presented, data next clock
+        R_LO: begin
+          hi <= rdata;
+          rstate <= R_OUT;
+        end
+        R_OUT: begin
+          if (!m_valid) begin
+            m_valid <= 1'b1;
+            m_chan <= CH_W'(ri);
+            m_data <= {hi, rdata};
+          end else if (m_ready) begin
+            m_valid <= 1'b0;
+            ri <= ri + 1'b1;
+            rstate <= (ri == (CH_W+1)'(N_CH-1)) ? R_IDLE : R_HI;
+          end
+        end
+        default: rstate <= R_IDLE;
+      endcase
+    end
+  end
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       thr_mult <= 8'd107;
-      {spk_en, sbp_en, lfp_en, car_en} <= 4'hF;
+      {replay_en, spk_en, sbp_en, lfp_en, car_en} <= 5'h0F;
       ch_mask <= 16'hFFFF;
       ack_req <= 1'b0;
       cmd_errors <= '0;
@@ -140,12 +212,12 @@ module cmd_dec #(
         ack_data <= b2;
         case (b1)
           8'h00: thr_mult <= b2;
-          8'h01: {spk_en, sbp_en, lfp_en, car_en} <= b2[3:0];
+          8'h01: {replay_en, spk_en, sbp_en, lfp_en, car_en} <= b2[4:0];
           8'h02: ch_mask[7:0] <= b2;
           8'h03: ch_mask[15:8] <= b2;
           default: ;
         endcase
-      end else if (frame_end && len != '0 && cmd_errors != '1) begin
+      end else if (frame_end && len != '0 && !good_smp && cmd_errors != '1) begin
         cmd_errors <= cmd_errors + 1'b1;
       end
     end
