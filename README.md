@@ -14,7 +14,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
  hand movement      motor cortex             electrodes + AFE            recording chip (FPGA)              host
  (reach task) ──► 640 simulated neurons ──► 16 ch x 20 kS/s x 16 bit ──► CAR, filter, detect, SBP, ──► CRC check,
                   + distant population       Intan RHD2216 over SPI       LFP, CRC + COBS framing        Kalman decoder
-                                             5.12 Mbit/s raw              204 kbit/s uplink              hand velocity
+                                             5.12 Mbit/s raw              208 kbit/s uplink              hand velocity
 ```
 
 1. **Brain model** ([sim/fpgaxon_sim](sim/fpgaxon_sim)). Izhikevich neurons around each electrode tip in layer 5 of motor cortex: regular-spiking and intrinsically bursting pyramidal cells and fast-spiking interneurons. Pyramidal cells are cosine-tuned to hand velocity during a center-out reaching task and lead the movement by 100–150 ms. Beta oscillations drop during movement.
@@ -24,7 +24,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
    - common-average reference, which removes noise and artifacts shared by all channels
    - second-order high-pass for the spike band, and a low-pass for LFP (decimated to 500 Hz)
    - adaptive threshold at 4.5σ, with σ from a running median of |x| (robust to the spikes themselves)
-   - negative threshold crossing, then a 1 ms peak search
+   - negative threshold crossing, then a 1 ms peak search that also measures each spike's positive peak and trough-to-peak width (waveform features for cell typing and spike sorting on the host)
    - spike-band power (mean |x| per 10 ms per channel), the most informative low-power feature for decoding
    - packetizer with CRC-16 per packet and COBS framing, so the host resynchronises after any corrupted byte
    - downlink: threshold, CAR, stream enables and channel mask are set by CRC-checked commands over the UART, each acknowledged
@@ -38,10 +38,11 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 |---|---|
 | Spike detection | 97% of spikes from units ≥ 120 µV, 83% from units ≥ 80 µV, 0.08 false events/s per channel |
 | Common-average reference | false events 3x lower (0.25 → 0.08 /s per channel), threshold 10% lower |
-| Bandwidth | 5.12 Mbit/s raw to 204 kbit/s uplink (25x less), within BLE throughput |
+| Bandwidth | 5.12 Mbit/s raw to 208 kbit/s uplink (25x less), within BLE throughput |
+| Waveform features | trough-to-peak width 0.45 ms (pyramidal) vs 0.25 ms (interneurons): cell type from width 87% (balanced); host k-means sorting purity 84% (trough only: 76%, unsorted: 70%) |
 | Velocity decoding (held-out, 16 channels, Kalman filter) | R² = 0.56 (x), 0.76 (y) from spike-band power; 0.53 / 0.79 from spikes + SBP + LFP |
-| iCE40 UP5K usage | 62% logic cells, 20/30 block RAMs, 0 DSPs |
-| Timing | 28 MHz achieved, 12 MHz required |
+| iCE40 UP5K usage | 65% logic cells, 23/30 block RAMs, 0 DSPs |
+| Timing | 26 MHz achieved, 12 MHz required |
 | RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure; full chip through its UART pins (replay) bit-exact on 6,000 frames |
 | Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
 | Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
@@ -112,7 +113,8 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 - [ ] Run it on an iCEBreaker board
 - [ ] Bluetooth LE uplink: BLE module fed by the packetizer
 - [x] Downlink for configuration (threshold, CAR, stream enables, channel mask)
-- [ ] On-chip spike sorting or waveform features
+- [x] Waveform features per spike (positive peak, trough-to-peak width)
+- [ ] On-chip spike sorting (template matching)
 - [ ] Stimulation path for closed-loop operation
 - [ ] Real brain mesh, parametric CAD for the housing, KiCad PCB
 - [ ] ASIC flow (OpenLane, sky130) for area and power numbers

@@ -85,6 +85,8 @@ def main():
         decoding={k: {kk: vv for kk, vv in v.items() if kk not in ("pred", "model")}
                   for k, v in dec.items() if isinstance(v, dict)},
     )
+    feats = evaluate.feature_stats(events, ext, pop["exc"], chip)
+    summary["waveform_features"] = feats
     curve = evaluate.channel_curve(dbg["sbp"], tk, chip)
     summary["decoding_vs_channels"] = {str(k): v for k, v in curve.items()}
     sa = evaluate.sens_by_amplitude(stats)
@@ -115,6 +117,11 @@ def main():
     for k in [k for k in dec if isinstance(dec[k], dict)]:
         print(f"decode velocity from {k:22s}: R2 vx={dec[k]['r2_vx']:.2f} vy={dec[k]['r2_vy']:.2f}")
 
+    print(f"waveform features: {feats['labelled']} of {feats['n_events']} events labelled; trough-to-peak "
+          f"width median {feats['width_rs_median']:.0f} samples (RS, n={feats['n_rs']}) vs "
+          f"{feats['width_fs_median']:.0f} (FS, n={feats['n_fs']}); cell type from width "
+          f"{feats['celltype_balanced_acc'] * 100:.0f}% (balanced); k-means sorting purity "
+          f"{feats['sorting_purity'] * 100:.0f}%")
     print("Kalman R2 (SBP) vs channels: " + "  ".join(f"{k}:{m:.2f}" for k, (m, sd) in curve.items()))
 
     if not args.no_plots:

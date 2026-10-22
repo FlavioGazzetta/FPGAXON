@@ -216,3 +216,55 @@ def channel_curve(sbp_frames, task, chip, counts=(1, 2, 4, 8, 12, 16), reps=6, b
             r2s.append(float(r2.mean()))
         out[int(k)] = (float(np.mean(r2s)), float(np.std(r2s)))
     return out
+
+
+def feature_stats(events, ext, exc, chip, k_clusters=3, seed=0):
+    """What the per-spike waveform features (trough, positive peak, width) are worth.
+    Each event is labelled with the biggest ground-truth spike on its channel near the
+    crossing. Returns cell-type separation by width and host-side sorting purity
+    (k-means on the three features, per channel)."""
+    from scipy.cluster.vq import kmeans2
+    amp = ext["amp"]
+    s_t, s_n = ext["spk_samp"], ext["spk_nid"]
+    order = np.argsort(s_t)
+    s_t, s_n = s_t[order], s_n[order]
+    lo, hi = -int(0.25e-3 * chip.fs), int(1e-3 * chip.fs)
+    lab = np.full(len(events), -1)
+    for i, (ts, ch) in enumerate(events[:, :2]):
+        a = np.searchsorted(s_t, ts + lo)
+        b = np.searchsorted(s_t, ts + hi)
+        if b > a:
+            cand = s_n[a:b]
+            j = cand[np.argmax(amp[ch, cand])]
+            if amp[ch, j] > 40.0:
+                lab[i] = j
+    ok = lab >= 0
+    width = events[ok, 4]
+    is_exc = exc[lab[ok]]
+    w_rs, w_fs = width[is_exc], width[~is_exc]
+    best = 0.0
+    for thr in range(1, 21):
+        acc = 0.5 * ((w_rs >= thr).mean() if len(w_rs) else 0) + 0.5 * ((w_fs < thr).mean() if len(w_fs) else 0)
+        best = max(best, acc)
+    # sorting purity: per channel with enough labelled events
+    pur_num, pur_den = 0, 0
+    rng = np.random.default_rng(seed)
+    for ch in range(chip.n_ch):
+        m = ok & (events[:, 1] == ch)
+        if m.sum() < 30:
+            continue
+        F = events[m][:, 2:5].astype(float)
+        F = (F - F.mean(0)) / (F.std(0) + 1e-9)
+        _, cl = kmeans2(F, k_clusters, minit="++", seed=int(rng.integers(1 << 31)))
+        L = lab[m]
+        for c in range(k_clusters):
+            u = L[cl == c]
+            if len(u):
+                pur_num += np.bincount(u).max()
+                pur_den += len(u)
+    return dict(labelled=int(ok.sum()), n_events=int(len(events)),
+                width_rs_median=float(np.median(w_rs)) if len(w_rs) else float("nan"),
+                width_fs_median=float(np.median(w_fs)) if len(w_fs) else float("nan"),
+                n_rs=int(len(w_rs)), n_fs=int(len(w_fs)),
+                celltype_balanced_acc=float(best),
+                sorting_purity=float(pur_num / pur_den) if pur_den else float("nan"))

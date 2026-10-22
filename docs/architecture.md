@@ -38,7 +38,7 @@ Collects a frame of 16 samples in one bank while the previous frame is read out 
 
 ### Datapath (`rtl/dsp/spike_dsp.sv`)
 
-One shared datapath serves all channels. Per-channel state (172 bits) is held in a 16-entry RAM. Each sample takes 5 clock cycles: accept, read state, three compute stages, with write-back in the last stage.
+One shared datapath serves all channels. Per-channel state (198 bits) is held in a 16-entry RAM. Each sample takes 5 clock cycles: accept, read state, three compute stages, with write-back in the last stage.
 
 Per sample `x` (16-bit signed):
 
@@ -50,15 +50,18 @@ Per sample `x` (16-bit signed):
 | Noise | `nm += step` if `16·abs(hp) > nm`, else `nm -= step`, with `step = max(1, nm>>8)` | K_N = 8 | running median of abs(hp) in Q4, about 13 ms time constant |
 | Threshold | `thr = (nm * thr_mult) >> 8` | thr_mult = 107 | 6.69 x median = 4.5σ, since σ = median/0.6745 (Quiroga 2004) |
 | Detect | `hp < -thr`, then track the minimum for 20 samples | WIN = 20 | 1 ms peak search, also acts as dead time |
+| Features | after each new minimum, track the maximum that follows it | | positive peak and trough-to-peak width (samples) |
 | SBP | `sb += abs(hp)`, emit `min(sb>>3, 65535)` every 200 frames | SBP_DEC = 200 | spike-band power, 100 Hz per channel (Nason et al. 2020) |
 
 All filters use shifts and adds. The one multiply (the threshold, 22 x 8 bits) fits in logic. Detection is disabled for the first 4096 frames (205 ms) while the noise estimate settles.
 
 The median tracker replaced a mean-of-abs(x) estimator. At equal false-event rates the two detect about equally well on the simulated data. The mean, however, is pulled up by the spikes themselves (here by about 23%), so its "4.5σ" was really about 5.5σ, and the error grows on busy channels.
 
+**Waveform features.** The trough-to-peak width separates the two simulated cell classes: the median is 9 samples (0.45 ms) for pyramidal cells and 5 (0.25 ms) for fast-spiking interneurons, matching the 0.4–0.7 ms and 0.15–0.35 ms ranges in the literature. Width alone gives the cell type with 87% balanced accuracy. On the host, k-means on (trough, positive peak, width) per channel sorts events with 84% purity, against 76% with the trough alone and 70% without sorting (`evaluate.feature_stats`). The features cost 3 bytes per spike.
+
 ### Buffers
 
-- **Event FIFO:** 64 x 52 bits. Events are dropped when it is full and counted in `ev_overflows`.
+- **Event FIFO:** 64 x 76 bits. Events are dropped when it is full and counted in `ev_overflows`.
 - **LFP and SBP buffers:** 2 banks x 16 words each. The DSP writes one bank while the packetizer reads the other. Frames overwritten before they are sent are counted in `lfp_overruns` and `sbp_overruns`.
 
 ### Uplink packets (`rtl/link/packetizer.sv`, `rtl/link/cobs_enc.sv`; parser in `sim/fpgaxon_sim/packets.py`)
@@ -67,7 +70,7 @@ Payload fields are big-endian. Each payload is followed by its CRC-16/CCITT-FALS
 
 | Packet | Payload bytes | Layout | On air |
 |---|---|---|---|
-| Spike | 8 | `01`, channel, timestamp[31:0], peak[15:0] | 12 B |
+| Spike | 11 | `01`, channel, timestamp[31:0], peak[15:0], positive peak[15:0], width | 15 B |
 | LFP | 35 | `02`, sequence[15:0], 16 x lfp[15:0] | 39 B |
 | SBP | 35 | `03`, sequence[15:0], 16 x sbp[15:0] | 39 B |
 
@@ -95,8 +98,8 @@ Commands use the uplink's framing: payload + CRC-16, COBS encoded, ending in `00
 | Raw ADC data | 16 ch x 20 kS/s x 16 bit = 5.12 Mbit/s |
 | LFP stream (500 Hz) | 39 B x 500 Hz = 156 kbit/s |
 | SBP stream (100 Hz) | 39 B x 100 Hz = 31 kbit/s |
-| Spike events (simulated, about 10 /s per channel) | about 16 kbit/s |
-| Total uplink | about 204 kbit/s |
+| Spike events (simulated, about 10 /s per channel) | about 20 kbit/s |
+| Total uplink | about 208 kbit/s |
 | UART capacity at 1 Mbaud | 800 kbit/s of payload |
 | BLE, 247 B MTU + data length extension | 703 kbit/s (1M PHY), 1.33 Mbit/s (2M PHY), ideal |
 
@@ -108,10 +111,10 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 
 | Resource | Used |
 |---|---|
-| Logic cells | 3285 / 5280 (62%) |
-| Block RAM (4 kbit) | 20 / 30 |
+| Logic cells | 3475 / 5280 (65%) |
+| Block RAM (4 kbit) | 23 / 30 |
 | DSP blocks | 0 / 8 |
-| Max frequency | 28 MHz (12 MHz required) |
+| Max frequency | 26 MHz (12 MHz required) |
 
 **Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 

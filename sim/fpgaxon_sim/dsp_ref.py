@@ -23,7 +23,12 @@ Per channel, per sample x (int16):
   (thr uses nm *before* this sample's update)
 
   Detect: negative crossing hp < -thr, then track the minimum for WIN
-          samples and emit (timestamp_of_crossing, ch, peak).
+          samples and emit (timestamp_of_crossing, ch, peak, pos_peak, width).
+          Waveform features: k = sample index in the window (0 at the crossing);
+          a new minimum restarts the search for the positive peak after it, so
+          pos_peak = max of hp after the trough, width = its index - trough index
+          (trough-to-peak width in samples: wide for pyramidal cells, narrow for
+          fast-spiking interneurons).
 
   Spike-band power (Nason et al. 2020): sum |hp| over SBP_DEC frames, report
           min(sum >> SBP_SH, 65535) per channel once per bin.
@@ -50,13 +55,14 @@ def car(codes):
 
 def run(codes, chip):
     """codes: (n_ch, n_frames) int16. Returns (events, lfp_frames, debug)
-    events: int64 array (n_ev, 3) of [ts, ch, peak], sorted by (ts, ch)
+    events: int64 array (n_ev, 5) of [ts, ch, peak, pos_peak, width], sorted by (ts, ch)
     lfp_frames: dict seq -> int16 array (n_ch,)
     debug: hp, thr per sample and sbp: dict seq -> uint16 array (n_ch,)"""
     n_ch, n_frames = codes.shape
     X = (car(codes) if chip.car else codes).astype(np.int64)
     z = lambda: np.zeros(n_ch, np.int64)
     x1p, y1, h1p, y2, lp, nm, cnt, pk, sb = z(), z(), z(), z(), z(), z(), z(), z(), z()
+    tp, mx, mp = z(), z(), z()
     K_HP, K_LP, K_N = chip.k_hp, chip.k_lp, chip.k_noise
     ev = []
     lfp_frames = {}
@@ -83,12 +89,19 @@ def run(codes, chip):
         armed = f >= chip.warmup
         idle = cnt == 0
         trig = idle & armed & (hp < -thr)
+        k = chip.win + 1 - cnt                       # sample index in the window when not idle
+        newmin = (~idle) & (hp < pk)
+        newmax = (~idle) & ~newmin & (hp > mx)
         pk_n = np.where(~idle, np.minimum(pk, hp), np.where(trig, hp, pk))
+        tp_n = np.where(newmin, k, np.where(trig, 0, tp))
+        mx_n = np.where(newmin | newmax | trig, hp, mx)
+        mp_n = np.where(newmin | newmax, k, np.where(trig, 0, mp))
         cnt_n = np.where(~idle, cnt - 1, np.where(trig, chip.win, 0))
         emit = (~idle) & (cnt_n == 0)
         if emit.any():
             for ch in np.nonzero(emit)[0]:
-                ev.append(((f - chip.win) & 0xFFFFFFFF, ch, int(pk_n[ch])))
+                ev.append(((f - chip.win) & 0xFFFFFFFF, ch, int(pk_n[ch]), int(mx_n[ch]),
+                           int(mp_n[ch] - tp_n[ch])))
 
         sbn = sb + ahp
         if sdec == chip.sbp_dec - 1:
@@ -107,6 +120,7 @@ def run(codes, chip):
             dec += 1
 
         x1p, y1, h1p, y2, lp, nm, cnt, pk, sb = x, y1n, h1, y2n, lpn, nmn, cnt_n, pk_n, sbn
+        tp, mx, mp = tp_n, mx_n, mp_n
         hp_out[:, f] = hp
         thr_out[:, f] = thr
 
@@ -115,7 +129,7 @@ def run(codes, chip):
         assert np.all(np.abs(v) < (1 << (w - 1))), f"{name} overflow vs RTL width"
     assert np.all(nm < (1 << NM_W)), "nm overflow vs RTL width"
     assert chip.sbp_dec * 32768 < (1 << SBP_W), "SBP accumulator too narrow"
-    events = np.array(ev, np.int64).reshape(-1, 3)
+    events = np.array(ev, np.int64).reshape(-1, 5)
     if len(events):
         events = events[np.lexsort((events[:, 1], events[:, 0]))]
     return events, lfp_frames, dict(hp=hp_out, thr=thr_out, sbp=sbp_frames)

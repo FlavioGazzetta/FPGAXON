@@ -1,8 +1,11 @@
 """Uplink packet format produced by rtl/link/packetizer.sv + rtl/link/cobs_enc.sv.
 
 Payload (big-endian fields), followed by CRC-16/CCITT-FALSE of the payload:
-  SPIKE  01 | ch | ts[31:0] | peak[15:0]           ts = frame index of the crossing,
-                                                     peak = signed min of the spike band
+  SPIKE  01 | ch | ts[31:0] | peak[15:0] | pos[15:0] | width
+                                                   ts = frame index of the crossing,
+                                                   peak = signed min of the spike band,
+                                                   pos = max after the trough, width = samples
+                                                   from trough to that max (waveform features)
   LFP    02 | seq[15:0] | N x lfp[15:0]            500 S/s, one int16 per channel
   SBP    03 | seq[15:0] | N x sbp[15:0]            100 S/s, spike-band power per channel
   ACK    04 | addr | data                          a downlink register write was applied
@@ -75,14 +78,14 @@ def samples_command(frame):
     return frame_packet(bytes([CMD_SAMPLES]) + np.asarray(frame, ">i2").tobytes())
 
 
-def spike_packet(ts, ch, pk):
-    pk &= 0xFFFF
-    return frame_packet(bytes([T_SPIKE, ch, (ts >> 24) & 255, (ts >> 16) & 255,
-                               (ts >> 8) & 255, ts & 255, pk >> 8, pk & 255]))
+def spike_packet(ts, ch, pk, pos, width):
+    return frame_packet(bytes([T_SPIKE, ch]) + int(ts).to_bytes(4, "big")
+                        + int(pk & 0xFFFF).to_bytes(2, "big") + int(pos & 0xFFFF).to_bytes(2, "big")
+                        + bytes([width]))
 
 
 def parse(data, n_ch):
-    """Returns (events (n,3) [ts,ch,pk] sorted, lfp dict seq->int16[n_ch],
+    """Returns (events (n,5) [ts,ch,pk,pos,width] sorted, lfp dict seq->int16[n_ch],
     sbp dict seq->uint16[n_ch], stats dict(packets, crc_errors, bad_frames))."""
     ev, lfp, sbp = [], {}, {}
     st = dict(packets=0, crc_errors=0, bad_frames=0, acks=[])
@@ -104,9 +107,10 @@ def parse(data, n_ch):
             st["crc_errors"] += 1
             continue
         t = body[0]
-        if t == T_SPIKE and len(body) == 8:
+        if t == T_SPIKE and len(body) == 11:
             ev.append((int.from_bytes(body[2:6], "big"), body[1],
-                       int.from_bytes(body[6:8], "big", signed=True)))
+                       int.from_bytes(body[6:8], "big", signed=True),
+                       int.from_bytes(body[8:10], "big", signed=True), body[10]))
         elif t == T_ACK and len(body) == 3:
             st["acks"].append((body[1], body[2]))
         elif t in (T_LFP, T_SBP) and len(body) == L:
@@ -119,7 +123,7 @@ def parse(data, n_ch):
             st["bad_frames"] += 1
             continue
         st["packets"] += 1
-    events = np.array(ev, np.int64).reshape(-1, 3)
+    events = np.array(ev, np.int64).reshape(-1, 5)
     if len(events):
         events = events[np.lexsort((events[:, 1], events[:, 0]))]
     return events, lfp, sbp, st
@@ -127,4 +131,4 @@ def parse(data, n_ch):
 
 def packet_bytes(n_ch):
     """Typical on-air size of each packet type incl. CRC, COBS code and delimiter."""
-    return dict(spike=8 + 2 + 2, lfp=3 + 2 * n_ch + 2 + 2, sbp=3 + 2 * n_ch + 2 + 2)
+    return dict(spike=11 + 2 + 2, lfp=3 + 2 * n_ch + 2 + 2, sbp=3 + 2 * n_ch + 2 + 2)

@@ -40,6 +40,8 @@ module fpgaxon_core #(
   logic [31:0] ev_ts;
   logic [CH_W-1:0] ev_chan;
   logic [15:0] ev_peak;
+  logic [15:0] ev_pos;
+  logic [7:0] ev_width;
   logic lfp_we;
   logic [CH_W:0] lfp_waddr;
   logic [15:0] lfp_wdata;
@@ -64,7 +66,7 @@ module fpgaxon_core #(
   logic fifo_empty;
   logic fifo_full;
   logic fifo_rd;
-  logic [51:0] fifo_dout;
+  logic [75:0] fifo_dout;
 
   logic [15:0] lfp_mem [2*N_CH]; // two banks -> the DSP fills one while the packetizer reads the other
   logic [15:0] lfp_rdata;
@@ -168,6 +170,8 @@ module fpgaxon_core #(
     .ev_ts(ev_ts),
     .ev_chan(ev_chan),
     .ev_peak(ev_peak),
+    .ev_pos(ev_pos),
+    .ev_width(ev_width),
     .lfp_we(lfp_we),
     .lfp_waddr(lfp_waddr),
     .lfp_wdata(lfp_wdata),
@@ -182,13 +186,13 @@ module fpgaxon_core #(
   );
 
   sync_fifo #(
-    .DATA_W(52),
+    .DATA_W(76),
     .DEPTH(FIFO_DEPTH)
   ) event_fifo (
     .clk(clk),
     .rst_n(rst_n),
     .wr_en(ev_keep),
-    .din({ev_ts, 4'(ev_chan), ev_peak}),
+    .din({ev_ts, 4'(ev_chan), ev_peak, ev_pos, ev_width}),
     .rd_en(fifo_rd),
     .dout(fifo_dout),
     .empty(fifo_empty),

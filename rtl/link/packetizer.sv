@@ -1,5 +1,5 @@
 // Uplink packets (payload, before COBS framing), big-endian fields:
-//   SPIKE: 01 ch ts[31:0] peak[15:0]
+//   SPIKE: 01 ch ts[31:0] peak[15:0] pos[15:0] width
 //   LFP:   02 seq[15:0] N x lfp[15:0]
 //   SBP:   03 seq[15:0] N x sbp[15:0]
 //   ACK:   04 addr data                  (a downlink register write was applied)
@@ -15,7 +15,7 @@ module packetizer #(
 
   input logic fifo_empty,
   output logic fifo_rd,
-  input logic [51:0] fifo_dout, // {ts[31:0], ch[3:0], peak[15:0]}, valid the clock after fifo_rd
+  input logic [75:0] fifo_dout, // {ts[31:0], ch[3:0], peak, pos, width[7:0]}, valid the clock after fifo_rd
 
   input logic lfp_done,
   input logic [15:0] lfp_seq,
@@ -50,7 +50,7 @@ module packetizer #(
   state_t state;
   state_t next_state;
 
-  logic [63:0] sh; // bytes go out from the top
+  logic [95:0] sh; // bytes go out from the top
   logic [3:0] nbytes; // left in sh
   mode_t mode;
   logic [CH_W:0] wch; // words loaded so far
@@ -104,7 +104,7 @@ module packetizer #(
   assign lfp_raddr = {cur_seq[0], wch[CH_W-1:0]};
   assign sbp_raddr = {cur_seq[0], wch[CH_W-1:0]};
   assign m_valid = state == SEND || state == CRC_SEND;
-  assign m_data = sh[63:56];
+  assign m_data = sh[95:88];
   assign m_last = state == CRC_SEND && nbytes == 4'd1;
 
   // CRC-16/CCITT-FALSE, one byte per clock
@@ -127,35 +127,35 @@ module packetizer #(
     case (state)
       IDLE: begin
         if (apend) begin // 04 addr data
-          sh <= {8'h04, apend_v, 40'h0};
+          sh <= {8'h04, apend_v, 72'h0};
           nbytes <= 4'd3;
           mode <= M_ACK;
         end else if (lpend || spend) begin // header -> type seq
-          sh <= {lpend ? 8'h02 : 8'h03, lpend ? lpend_seq : spend_seq, 40'h0};
+          sh <= {lpend ? 8'h02 : 8'h03, lpend ? lpend_seq : spend_seq, 72'h0};
           nbytes <= 4'd3;
           mode <= lpend ? M_LFP : M_SBP;
           cur_seq <= lpend ? lpend_seq : spend_seq;
           wch <= '0;
         end
       end
-      LOAD: begin // 01 ch ts peak
-        sh <= {8'h01, 8'(fifo_dout[19:16]), fifo_dout[51:20], fifo_dout[15:0]};
-        nbytes <= 4'd8;
+      LOAD: begin // 01 ch ts peak pos width
+        sh <= {8'h01, 8'(fifo_dout[43:40]), fifo_dout[75:44], fifo_dout[39:0], 8'h00};
+        nbytes <= 4'd11;
         mode <= M_SPIKE;
       end
       SEND, CRC_SEND: begin
         if (m_ready) begin
-          sh <= {sh[55:0], 8'h00};
+          sh <= {sh[87:0], 8'h00};
           nbytes <= nbytes - 1'b1;
         end
       end
       WORD_LOAD: begin
-        sh <= {mode == M_LFP ? lfp_rdata : sbp_rdata, 48'h0};
+        sh <= {mode == M_LFP ? lfp_rdata : sbp_rdata, 80'h0};
         nbytes <= 4'd2;
         wch <= wch + 1'b1;
       end
       CRC_LOAD: begin
-        sh <= {crc, 48'h0};
+        sh <= {crc, 80'h0};
         nbytes <= 4'd2;
       end
       default: ;

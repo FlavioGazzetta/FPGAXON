@@ -24,6 +24,8 @@ module spike_dsp #(
   output logic [31:0] ev_ts, // frame of the threshold crossing
   output logic [CH_W-1:0] ev_chan,
   output logic signed [15:0] ev_peak, // most negative spike-band sample in the window
+  output logic signed [15:0] ev_pos, // largest sample after that trough
+  output logic [7:0] ev_width, // samples from the trough to that maximum
 
   output logic lfp_we,
   output logic [CH_W:0] lfp_waddr, // {bank, chan}, bank = LSB of the LFP frame count
@@ -46,7 +48,8 @@ module spike_dsp #(
   localparam int NM_W = 22; // median of |hp| in Q4
   localparam int CNT_W = 6;
   localparam int SB_W = 24;
-  localparam int ST_W = 3*X_W + 3*Y_W + NM_W + CNT_W + SB_W; // {x1p, y1, h1p, y2, lp, nm, cnt, pk, sb} -> 172 bits
+  localparam int K_W = 5; // sample index within the window
+  localparam int ST_W = 3*X_W + 3*Y_W + NM_W + CNT_W + SB_W + 2*K_W + X_W; // + {tp, mx, mp} -> 198 bits
   localparam int THR_W = NM_W; // (nm * thr_mult) >> 8
   localparam int DEC_W = $clog2(LFP_DEC);
   localparam int SDEC_W = $clog2(SBP_DEC);
@@ -71,6 +74,9 @@ module spike_dsp #(
   logic [CNT_W-1:0] cnt;
   logic signed [X_W-1:0] pk;
   logic [SB_W-1:0] sb;
+  logic [K_W-1:0] tp; // trough index
+  logic signed [X_W-1:0] mx; // max since the trough
+  logic [K_W-1:0] mp; // its index
 
   logic signed [X_W-1:0] x_r;
   logic [CH_W-1:0] ch_r;
@@ -110,6 +116,12 @@ module spike_dsp #(
   logic sbp_frame;
   logic signed [X_W-1:0] pk_n;
   logic [CNT_W-1:0] cnt_n;
+  logic [K_W-1:0] k;
+  logic newmin;
+  logic newmax;
+  logic [K_W-1:0] tp_n;
+  logic signed [X_W-1:0] mx_n;
+  logic [K_W-1:0] mp_n;
 
   assign s_ready = state == IDLE;
   assign last_ch = ch_r == CH_W'(N_CH-1);
@@ -139,8 +151,9 @@ module spike_dsp #(
   end
 
   assign st_we = state == INIT || state == DETECT;
-  assign wr_word = state == INIT ? '0 : {x_r, y1n_r, h1_r, y2n_r, lpn_r, nmn, cnt_n, pk_n, sbp_frame ? SB_W'(0) : sbn};
-  assign {x1p, y1, h1p, y2, lp, nm, cnt, pk, sb} = rd_word;
+  assign wr_word = state == INIT ? '0 : {x_r, y1n_r, h1_r, y2n_r, lpn_r, nmn, cnt_n, pk_n,
+                                         sbp_frame ? SB_W'(0) : sbn, tp_n, mx_n, mp_n};
+  assign {x1p, y1, h1p, y2, lp, nm, cnt, pk, sb, tp, mx, mp} = rd_word;
 
   always_ff @(posedge clk) begin
     if (st_we) begin
@@ -222,6 +235,14 @@ module spike_dsp #(
   assign pk_n = !idle ? ((hp_r < pk) ? hp_r : pk) : (trig ? hp_r : pk);
   assign cnt_n = !idle ? cnt - 1'b1 : (trig ? WIN_C : '0);
 
+  // waveform features: a new minimum restarts the search for the positive peak after it
+  assign k = K_W'(WIN + 1 - int'(cnt));
+  assign newmin = !idle && hp_r < pk;
+  assign newmax = !idle && !newmin && hp_r > mx;
+  assign tp_n = newmin ? k : (trig ? '0 : tp);
+  assign mx_n = (newmin || newmax || trig) ? hp_r : mx;
+  assign mp_n = (newmin || newmax) ? k : (trig ? '0 : mp);
+
   sat #(
     .IN_W(Y_W),
     .OUT_W(X_W)
@@ -247,6 +268,8 @@ module spike_dsp #(
       ev_ts <= frame - WIN;
       ev_chan <= ch_r;
       ev_peak <= pk_n;
+      ev_pos <= mx_n;
+      ev_width <= 8'(mp_n - tp_n);
     end
     if (state == DETECT && dec_frame) begin
       lfp_waddr <= {lfp_seq[0], ch_r};
