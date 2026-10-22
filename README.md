@@ -62,6 +62,10 @@ Decoding hand velocity from the chip's output:
 
 ![Electrode array in motor cortex](docs/images/array.jpg)
 
+The simulated neurons firing, slowed down 10x. A tip glows orange when the chip reports a spike on that channel (`make anim`):
+
+![Array animation](docs/images/array_anim.gif)
+
 The implant is a 23 mm titanium can seated flush in a craniotomy. It holds a Li-ion cell, a PCB with the FPGA, 16-channel front end, BLE radio, PMIC and configuration flash, and a flat charging coil on ferrite. Its alumina lid lets the radio and charging fields through, and platinum feedthroughs pass the signals out. A polyimide lead with a service loop runs through the opened dura to a 4x4 array of 1.5 mm shanks (400 µm pitch) on the hand area of the left motor cortex, with platinum tips in layer 5.
 
 ## Running it

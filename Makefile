@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check test spi uart cmd host synth blender clean
+.PHONY: all lint sim rtl check test spi uart cmd host synth blender anim clean
 
 all: lint test synth blender
 
@@ -68,6 +68,13 @@ $(BUILD)/fpgaxon.bin: $(BUILD)/fpgaxon.asc
 
 blender: $(OUT)/samples.hex
 	$(BLENDER) -b --factory-startup -P blender/build_scene.py -- --data $(OUT)/blender_data.json --out $(OUT)
+
+# array close-up animation (1 s simulated at 10x slow motion) -> docs/images/array_anim.gif
+anim: $(OUT)/samples.hex
+	rm -rf $(OUT)/renders/array_anim
+	$(BLENDER) -b --factory-startup -P blender/build_scene.py -- --data $(OUT)/blender_data.json --out $(OUT) \
+	  --no-stills --render-anim --anim-res 640x360 --anim-samples 8 --anim-frames 120,359 --anim-step 2
+	$(PY) -c "import glob; from PIL import Image; f=[Image.open(p).convert('RGB').resize((480,270), Image.LANCZOS).quantize(64, dither=Image.Dither.NONE) for p in sorted(glob.glob('$(OUT)/renders/array_anim/*.png'))[::2]]; f[0].save('docs/images/array_anim.gif', save_all=True, append_images=f[1:], duration=160, loop=0, optimize=True)"
 
 clean:
 	rm -rf $(OUT) $(BUILD)

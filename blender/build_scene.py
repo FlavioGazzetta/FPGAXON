@@ -51,9 +51,14 @@ def parse_args():
     ap.add_argument("--detail", type=int, default=8, help="icosphere subdivisions for procedural brain")
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--res", default="1600x900")
-    ap.add_argument("--slowmo", type=float, default=5.0)
+    ap.add_argument("--slowmo", type=float, default=10.0)
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--render-anim", action="store_true", help="render array close-up animation")
+    ap.add_argument("--anim-res", default="800x450")
+    ap.add_argument("--anim-samples", type=int, default=12)
+    ap.add_argument("--anim-frames", default="", help="start,end (default: whole range)")
+    ap.add_argument("--anim-step", type=int, default=1)
+    ap.add_argument("--no-stills", action="store_true")
     ap.add_argument("--live", action="store_true",
                     help="build into a fresh 'FPGAXON' scene of the running Blender (MCP) "
                          "instead of resetting to factory settings; implies --no-render")
@@ -878,11 +883,15 @@ def array_and_tissue(P, n, data, coll, tissue_coll, mats):
         sh = primitive("cyl", coll, f"shank_{ch:02d}", mats["silicon"], r=0.04, r2=0.012, h=L - 0.05, seg=20,
                        loc=(x, y, -(L - 0.05) / 2))
         sh.parent = root
-        tip = primitive("cyl", coll, f"tip_ch{ch:02d}", mats["site"], r=0.012, r2=0.001, h=0.05, seg=20,
+        tip = primitive("cyl", coll, f"tip_ch{ch:02d}", mats["platinum"], r=0.012, r2=0.001, h=0.05, seg=20,
                         loc=(x, y, -L + 0.025))
         tip.parent = root
-        tip["glow"] = 0.0
-        sites.append(tip)
+        # detection halo: scaled up from zero whenever the chip reports a spike on this channel
+        halo = primitive("sphere", coll, f"detect_ch{ch:02d}", mats["halo"], r=0.1, sub=3,
+                         loc=(x, y, -L + 0.02))
+        halo.parent = root
+        halo.scale = (0.0, 0.0, 0.0)
+        sites.append(halo)
 
     # cortical block: one translucent slab per layer, so layer boundaries show as a tint change
     W = span + 1.2
@@ -922,19 +931,20 @@ def array_and_tissue(P, n, data, coll, tissue_coll, mats):
     return root, sites, neurons, blk
 
 
-def get_fcurve(obj, path):
-    obj.keyframe_insert(data_path=path, frame=0)
+def get_fcurve(obj, path, index=-1):
+    obj.keyframe_insert(data_path=path, frame=0, index=index)
     ad = obj.animation_data
     act = ad.action
     fcs = getattr(act, "fcurves", None)
     if fcs is None:
         from bpy_extras import anim_utils
         fcs = anim_utils.action_get_channelbag_for_slot(act, ad.action_slot).fcurves
-    return fcs.find(path)
+    return fcs.find(path, index=max(index, 0))
 
 
-def animate_glow(obj, frames, n_frames, tau=1.5):
-    """frames: float frame numbers of events -> exponentially decaying 'glow'."""
+def animate_glow(obj, frames, n_frames, tau=1.5, paths=(('["glow"]', -1),)):
+    """frames: float frame numbers of events -> exponentially decaying envelope,
+    keyed on the object's 'glow' property (or on other paths, e.g. scale)."""
     env = [0.0] * (n_frames + 2)
     for f in frames:
         k0 = int(math.ceil(f))
@@ -944,16 +954,17 @@ def animate_glow(obj, frames, n_frames, tau=1.5):
             if v > 0.01 or (k > 0 and env[k - 1] > 0.01) or (k + 1 < len(env) and env[k + 1] > 0.01)]
     if not keys:
         return
-    fc = get_fcurve(obj, '["glow"]')
-    fc.keyframe_points.clear()
-    fc.keyframe_points.add(len(keys))
     co = []
     for k, v in keys:
         co += [float(k), v]
-    fc.keyframe_points.foreach_set("co", co)
-    for kp in fc.keyframe_points:
-        kp.interpolation = "LINEAR"
-    fc.update()
+    for path, index in paths:
+        fc = get_fcurve(obj, path, index)
+        fc.keyframe_points.clear()
+        fc.keyframe_points.add(len(keys))
+        fc.keyframe_points.foreach_set("co", co)
+        for kp in fc.keyframe_points:
+            kp.interpolation = "LINEAR"
+        fc.update()
 
 
 # ----------------------------------------------------------------------------
@@ -1000,8 +1011,10 @@ def main(argv=None):
         tissue=material("tissue", (0.85, 0.55, 0.55), rough=0.6, alpha=0.08),
         layer=material("layer_boundary", (0.9, 0.9, 1.0), alpha=0.18),
         label=material("label", (1, 1, 1), emission=(1, 1, 1), strength=1.5),
-        pyr=glow_material("pyramidal", (0.08, 0.12, 0.25), (0.35, 0.75, 1.0), k=60.0),
-        inter=glow_material("interneuron", (0.25, 0.06, 0.08), (1.0, 0.35, 0.3), k=60.0),
+        pyr=glow_material("pyramidal", (0.08, 0.12, 0.25), (0.35, 0.75, 1.0), k=12.0),
+        inter=glow_material("interneuron", (0.25, 0.06, 0.08), (1.0, 0.35, 0.3), k=12.0),
+        halo=material("detection_halo", (1.0, 0.55, 0.1), emission=(1.0, 0.55, 0.1), strength=12.0,
+                      alpha=0.7),
         dendrite=material("dendrite", (0.45, 0.6, 0.85), rough=0.5, alpha=0.22),
         vessel=material("blood_vessel", (0.55, 0.05, 0.06), rough=0.35, alpha=0.85, subsurface=0.2),
         skull=material("bone", (0.90, 0.86, 0.76), rough=0.55, subsurface=0.05),
@@ -1108,7 +1121,8 @@ def main(argv=None):
     for t, ch in zip(data["chip_events"]["t"], data["chip_events"]["ch"]):
         per_ch.setdefault(ch, []).append(to_frame(t))
     for ch, o in enumerate(sites):
-        animate_glow(o, per_ch.get(ch, []), n_frames, tau=2.5)
+        animate_glow(o, per_ch.get(ch, []), n_frames, tau=3.0,
+                     paths=(("scale", 0), ("scale", 1), ("scale", 2)))
     ev_frames = [int(f) for fs_ in per_ch.values() for f in fs_]
     hist = [0] * (n_frames + 1)
     for f in ev_frames:
@@ -1166,7 +1180,19 @@ def main(argv=None):
     label_objs = [o for o in c_impl.objects if o.name.startswith("label_")]
     rdir = os.path.join(os.path.abspath(args.out), "renders")
     os.makedirs(rdir, exist_ok=True)
-    for name, (cam, opt) in shots.items():
+    def apply_shot(opt):
+        c_tissue.hide_render = not opt["tissue"]
+        for o in label_objs:
+            o.hide_render = not opt["labels"]
+        big = opt.get("hide_big", False)
+        c_brain.hide_render = big
+        c_skull.hide_render = big
+        for o in impl_parts:
+            o.hide_render = big
+        c_expl.hide_render = not opt.get("exploded", False)
+        c_array.hide_render = opt.get("exploded", False)
+
+    for name, (cam, opt) in ({} if args.no_stills else shots).items():
         c_tissue.hide_render = not opt["tissue"]
         for o in label_objs:
             o.hide_render = not opt["labels"]
@@ -1183,7 +1209,14 @@ def main(argv=None):
         print(f"[render] {sc.render.filepath}")
 
     if args.render_anim:
+        apply_shot(shots["array"][1])
         sc.camera = cam_arr
+        w, h = (int(v) for v in args.anim_res.split("x"))
+        sc.render.resolution_x, sc.render.resolution_y = w, h
+        sc.cycles.samples = args.anim_samples
+        if args.anim_frames:
+            sc.frame_start, sc.frame_end = (int(v) for v in args.anim_frames.split(","))
+        sc.frame_step = args.anim_step
         sc.render.filepath = os.path.join(rdir, "array_anim", "frame_")
         bpy.ops.render.render(animation=True)
 
