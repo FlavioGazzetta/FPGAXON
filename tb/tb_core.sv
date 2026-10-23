@@ -1,9 +1,9 @@
 `timescale 1ns/1ps
 
-module tb_core;
-
-  localparam int N_CH = 16;
-  localparam int CH_W = 4;
+module tb_core #(
+  parameter int N_CH = 16,
+  parameter int CH_W = $clog2(N_CH)
+);
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;

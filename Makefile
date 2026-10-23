@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check check32 test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -47,6 +47,13 @@ uart:
 cmd:
 	$(call vbuild,tb_cmd,tb/tb_cmd.sv rtl/link/uart_rx.sv rtl/link/cmd_dec.sv)
 	$(OUT)/obj_tb_cmd/tb_cmd
+
+# the core at 32 channels (e.g. an RHD2132 front end): 4 x 8 array, bit-exact check
+check32:
+	$(PY) sim/run_sim.py --cols 8 --rtl-seconds 0.6 --no-plots --out $(OUT)/ch32
+	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module tb_core -GN_CH=32 -Mdir $(OUT)/obj_tb_core32 -o tb_core32 tb/tb_core.sv $(CORE_RTL)
+	$(OUT)/obj_tb_core32/tb_core32 +samples=$(OUT)/ch32/samples.hex +out=$(OUT)/ch32/rtl_out.hex
+	$(PY) sim/check_rtl.py --n-ch 32 --samples $(OUT)/ch32/samples.hex --rtl $(OUT)/ch32/rtl_out.hex
 
 # full chip through its pins: replay simulated data over the UART (hardware-in-the-loop path)
 TOP_FRAMES ?= 6000

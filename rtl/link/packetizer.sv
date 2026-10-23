@@ -15,7 +15,7 @@ module packetizer #(
 
   input logic fifo_empty,
   output logic fifo_rd,
-  input logic [75:0] fifo_dout, // {ts[31:0], ch[3:0], peak, pos, width[7:0]}, valid the clock after fifo_rd
+  input logic [79:0] fifo_dout, // {ts[31:0], ch[7:0], peak, pos, width[7:0]}, valid the clock after fifo_rd
 
   input logic lfp_done,
   input logic [15:0] lfp_seq,
@@ -139,7 +139,7 @@ module packetizer #(
         end
       end
       LOAD: begin // 01 ch ts peak pos width
-        sh <= {8'h01, 8'(fifo_dout[43:40]), fifo_dout[75:44], fifo_dout[39:0], 8'h00};
+        sh <= {8'h01, fifo_dout[47:40], fifo_dout[79:48], fifo_dout[39:0], 8'h00};
         nbytes <= 4'd11;
         mode <= M_SPIKE;
       end

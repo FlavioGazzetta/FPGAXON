@@ -33,9 +33,10 @@ def main():
     ap.add_argument("--no-plots", action="store_true")
     ap.add_argument("--months", type=float, default=0.0, help="implant age: amplitude decline")
     ap.add_argument("--dead", default="", help="comma-separated dead electrodes, e.g. 3,7")
+    ap.add_argument("--cols", type=int, default=4, help="array columns (4 rows): 4 -> 16 ch, 8 -> 32 ch")
     args = ap.parse_args()
 
-    sim = SimConfig(duration_s=args.duration, seed=args.seed, implant_months=args.months,
+    sim = SimConfig(duration_s=args.duration, seed=args.seed, implant_months=args.months, cols=args.cols,
                     dead_channels=tuple(int(c) for c in args.dead.split(",") if c))
     chip = ChipConfig(n_ch=sim.rows * sim.cols)
     out = os.path.abspath(args.out)

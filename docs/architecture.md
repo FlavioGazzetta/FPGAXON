@@ -105,6 +105,12 @@ Commands use the uplink's framing: payload + CRC-16, COBS encoded, ending in `00
 
 LFP is still most of the uplink. Sending it only on demand would leave about 50 kbit/s, which fits even a default-MTU BLE link.
 
+## Channel count
+
+The core is generic in `N_CH`, which must be a power of two because CAR uses a shift. `make check32` simulates a 4 x 8 array (1,280 neurons) and checks the 32-channel core bit for bit. Decoding from SBP rises from R² 0.56 / 0.76 at 16 channels to 0.71 / 0.87 at 32.
+
+For an RHD2132 on the board, the SPI scan of 32 x 37 clocks needs a 24 MHz system clock (an iCE40 PLL in `fpgaxon_top`; the core closes timing at 26 MHz). The LFP stream doubles to about 310 kbit/s, so at 32 channels LFP should be enabled only on demand (ctrl bit 1) to keep the BLE budget.
+
 ## FPGA implementation
 
 Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yosys, nextpnr-ice40, icepack.

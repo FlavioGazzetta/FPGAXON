@@ -45,6 +45,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | Timing | 26 MHz achieved, 12 MHz required |
 | RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure; full chip through its UART pins (replay) bit-exact on 6,000 frames |
 | Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
+| 32 channels (4 x 8 array, `make check32`) | RTL bit-exact; Kalman R² 0.71 / 0.87 from SBP |
 | Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
 | Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
 
@@ -81,6 +82,7 @@ make sim       # brain model + bit-exact chip model + decoders -> out/ (about 45
 make check     # RTL testbench on the simulated data, compared with the Python model
 make test      # check + SPI/Intan, UART, downlink, host-receiver and full-chip replay tests
 make lint      # Verilator lint of the whole design
+make check32   # the core at 32 channels (4 x 8 array) against the model
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
 make blender   # build the 3D scene and render stills -> out/renders/ (about 1.5 min)
 ```

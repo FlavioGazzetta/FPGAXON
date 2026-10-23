@@ -21,8 +21,9 @@ def main():
     ap.add_argument("--samples", default=os.path.join(root, "out", "samples.hex"))
     ap.add_argument("--rtl", default=os.path.join(root, "out", "rtl_out.hex"))
     ap.add_argument("--nocar", action="store_true", help="RTL ran with car_en = 0")
+    ap.add_argument("--n-ch", type=int, default=16)
     args = ap.parse_args()
-    chip = ChipConfig(car=not args.nocar)
+    chip = ChipConfig(car=not args.nocar, n_ch=args.n_ch)
 
     with open(args.samples) as f:
         u = np.array([int(line, 16) for line in f if line.strip()], np.uint16)

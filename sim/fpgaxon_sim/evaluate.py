@@ -189,7 +189,7 @@ def decode_velocity(events, lfp_frames, task, chip, bin_s=0.05, lags=3, train_fr
     return results
 
 
-def channel_curve(sbp_frames, task, chip, counts=(1, 2, 4, 8, 12, 16), reps=6, bin_s=0.05,
+def channel_curve(sbp_frames, task, chip, counts=(1, 2, 4, 8, 12, 16, 24, 32, 64), reps=6, bin_s=0.05,
                   train_frac=0.7, seed=0):
     """Held-out Kalman R^2 (mean of vx, vy) from SBP on random channel subsets."""
     rng = np.random.default_rng(seed)
@@ -202,7 +202,7 @@ def channel_curve(sbp_frames, task, chip, counts=(1, 2, 4, 8, 12, 16), reps=6, b
     start = int(chip.warmup / chip.fs / bin_s) + 3
     n_tr = start + int((n_bins - start) * train_frac)
     out = {}
-    for k in counts:
+    for k in sorted({c for c in counts if c <= chip.n_ch} | {chip.n_ch}):
         r2s = []
         for _ in range(reps if k < chip.n_ch else 1):
             ch = rng.choice(chip.n_ch, k, replace=False)

@@ -16,8 +16,8 @@
 //   00 thr_mult        threshold = thr_mult/16 x median|hp|        107 (4.5 sigma)
 //   01 ctrl            bit0 CAR, bit1 LFP, bit2 SBP, bit3 spikes,  0F
 //                      bit4 replay (samples from the downlink)
-//   02 ch_mask[7:0]    spike events per channel                    FF
-//   03 ch_mask[15:8]                                               FF
+//   02.. ch_mask       spike events per channel, one byte per 8     FF..
+//                      channels (02 = ch 0..7, 03 = ch 8..15, ...)
 module cmd_dec #(
   parameter int N_CH = 16,
   parameter int CH_W = 4,
@@ -35,7 +35,7 @@ module cmd_dec #(
   output logic lfp_en,
   output logic sbp_en,
   output logic spk_en,
-  output logic [15:0] ch_mask,
+  output logic [N_CH-1:0] ch_mask,
   output logic replay_en,
 
   output logic m_valid, // replayed samples
@@ -201,7 +201,7 @@ module cmd_dec #(
     if (!rst_n) begin
       thr_mult <= 8'd107;
       {replay_en, spk_en, sbp_en, lfp_en, car_en} <= 5'h0F;
-      ch_mask <= 16'hFFFF;
+      ch_mask <= '1;
       ack_req <= 1'b0;
       cmd_errors <= '0;
     end else begin
@@ -213,9 +213,13 @@ module cmd_dec #(
         case (b1)
           8'h00: thr_mult <= b2;
           8'h01: {replay_en, spk_en, sbp_en, lfp_en, car_en} <= b2[4:0];
-          8'h02: ch_mask[7:0] <= b2;
-          8'h03: ch_mask[15:8] <= b2;
-          default: ;
+          default: begin
+            for (int i = 0; i < N_CH; i++) begin
+              if (b1 == 8'(2 + i / 8)) begin
+                ch_mask[i] <= b2[i % 8];
+              end
+            end
+          end
         endcase
       end else if (frame_end && len != '0 && !good_smp && cmd_errors != '1) begin
         cmd_errors <= cmd_errors + 1'b1;

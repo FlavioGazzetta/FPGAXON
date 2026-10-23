@@ -15,7 +15,7 @@ module tb_cmd;
   logic ferr;
   logic [7:0] thr_mult;
   logic car_en, lfp_en, sbp_en, spk_en;
-  logic [15:0] ch_mask;
+  logic [15:0] ch_mask; // default N_CH = 16
   logic ack_req;
   logic [7:0] ack_addr, ack_data;
   logic [7:0] cmd_errors;

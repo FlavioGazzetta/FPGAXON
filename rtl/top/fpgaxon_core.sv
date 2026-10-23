@@ -66,7 +66,7 @@ module fpgaxon_core #(
   logic fifo_empty;
   logic fifo_full;
   logic fifo_rd;
-  logic [75:0] fifo_dout;
+  logic [79:0] fifo_dout;
 
   logic [15:0] lfp_mem [2*N_CH]; // two banks -> the DSP fills one while the packetizer reads the other
   logic [15:0] lfp_rdata;
@@ -80,7 +80,7 @@ module fpgaxon_core #(
   logic lfp_en;
   logic sbp_en;
   logic spk_en;
-  logic [15:0] ch_mask;
+  logic [N_CH-1:0] ch_mask;
   logic ack_req;
   logic [7:0] ack_addr;
   logic [7:0] ack_data;
@@ -186,13 +186,13 @@ module fpgaxon_core #(
   );
 
   sync_fifo #(
-    .DATA_W(76),
+    .DATA_W(80),
     .DEPTH(FIFO_DEPTH)
   ) event_fifo (
     .clk(clk),
     .rst_n(rst_n),
     .wr_en(ev_keep),
-    .din({ev_ts, 4'(ev_chan), ev_peak, ev_pos, ev_width}),
+    .din({ev_ts, 8'(ev_chan), ev_peak, ev_pos, ev_width}),
     .rd_en(fifo_rd),
     .dout(fifo_dout),
     .empty(fifo_empty),
@@ -245,7 +245,7 @@ module fpgaxon_core #(
   );
 
   cobs_enc #(
-    .BUF_DEPTH(64)
+    .BUF_DEPTH(2*N_CH + 8) // longest run of non-zero bytes: an LFP/SBP packet + CRC
   ) cobs (
     .clk(clk),
     .rst_n(rst_n),
