@@ -124,6 +124,22 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 
 **Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 
+## Power, heat and battery (`sim/fpgaxon_sim/power.py`)
+
+| | 16 ch as built | 16 ch, LFP on demand | 32 ch, LFP on demand |
+|---|---|---|---|
+| AFE (RHD2000 datasheet formula) | 7.6 mW | 7.6 mW | 12.9 mW |
+| FPGA (estimate) | 2.0 mW | 2.0 mW | 2.0 mW |
+| BLE SoC (estimate, by radio duty) | 9.5 mW | 5.7 mW | 5.9 mW |
+| Regulator losses (estimate, 85%) | 3.4 mW | 2.7 mW | 3.7 mW |
+| **Total** | **22 mW** | **18 mW** | **24 mW** |
+| Tissue warming (0.029 °C/mW, Kim 2007) | +0.65 °C | +0.52 °C | +0.71 °C |
+| Runtime on the coin cell (~49 mWh, estimate) | 2.2 h | 2.7 h | 2.0 h |
+
+All three stay under the 1 °C limit (about 34 mW). The battery does not last: a cell that fits the 23 mm can gives only 2–3 hours. So the implant must be powered inductively most of the time, with the cell bridging gaps, much as BrainGate's wireless device ran 7 hours on a 200 mAh cell at 90 mW. Alternatively, power must drop by an order of magnitude, which needs an ASIC (Neuralink: about 6 mW per 256 channels).
+
+The radio is the largest consumer. Sending LFP only on demand, and a narrower AFE band (3 kHz, 10 kS/s: Even-Chen 2020, which loses no decoding performance) save the most. The FPGA, BLE and battery figures are estimates, marked in the code. The AFE figure and the heating coefficient come from the literature.
+
 ## Verification
 
 1. `sim/run_sim.py` generates neural data, runs the bit-exact Python model of the chip (`dsp_ref.py`), scores detection against ground truth, and trains the decoders.

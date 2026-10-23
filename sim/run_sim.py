@@ -18,7 +18,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fpgaxon_sim import afe, dsp_ref, evaluate, network, packets, task as task_mod  # noqa: E402
+from fpgaxon_sim import afe, dsp_ref, evaluate, network, packets, power, task as task_mod  # noqa: E402
 from fpgaxon_sim import extracellular  # noqa: E402
 from fpgaxon_sim.config import ChipConfig, SimConfig, to_dict  # noqa: E402
 
@@ -88,6 +88,9 @@ def main():
     )
     feats = evaluate.feature_stats(events, ext, pop["exc"], chip)
     summary["waveform_features"] = feats
+    pw = power.budget(n_ch=chip.n_ch, fs=chip.fs, f_hi_khz=sim.afe_fh_hz / 1000, uplink_bps=up_bps)
+    summary["power"] = {k: v for k, v in pw.items() if k != "rows"}
+    summary["power"]["rows"] = [(n, mw) for n, mw, _ in pw["rows"]]
     curve = evaluate.channel_curve(dbg["sbp"], tk, chip)
     summary["decoding_vs_channels"] = {str(k): v for k, v in curve.items()}
     sa = evaluate.sens_by_amplitude(stats)
@@ -123,6 +126,7 @@ def main():
           f"{feats['width_fs_median']:.0f} (FS, n={feats['n_fs']}); cell type from width "
           f"{feats['celltype_balanced_acc'] * 100:.0f}% (balanced); k-means sorting purity "
           f"{feats['sorting_purity'] * 100:.0f}%")
+    print("power budget:\n" + power.report(pw))
     print("Kalman R2 (SBP) vs channels: " + "  ".join(f"{k}:{m:.2f}" for k, (m, sd) in curve.items()))
 
     if not args.no_plots:
