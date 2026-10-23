@@ -38,7 +38,7 @@ Collects a frame of 16 samples in one bank while the previous frame is read out 
 
 ### Datapath (`rtl/dsp/spike_dsp.sv`)
 
-One shared datapath serves all channels. Per-channel state (198 bits) is held in a 16-entry RAM. Each sample takes 5 clock cycles: accept, read state, three compute stages, with write-back in the last stage.
+One shared datapath serves all channels. Per-channel state (198 bits) is held in a 16-entry RAM. Each sample takes 6 clock cycles: accept, read state, two filter stages, a compare stage that registers every comparison, and the detect stage with write-back.
 
 Per sample `x` (16-bit signed):
 
@@ -109,7 +109,7 @@ LFP is still most of the uplink. Sending it only on demand would leave about 50 
 
 The core is generic in `N_CH`, which must be a power of two because CAR uses a shift. `make check32` simulates a 4 x 8 array (1,280 neurons) and checks the 32-channel core bit for bit. Decoding from SBP rises from R² 0.56 / 0.76 at 16 channels to 0.71 / 0.87 at 32.
 
-For an RHD2132 on the board, the SPI scan of 32 x 37 clocks needs a 24 MHz system clock (an iCE40 PLL in `fpgaxon_top`; the core closes timing at 26 MHz). The LFP stream doubles to about 310 kbit/s, so at 32 channels LFP should be enabled only on demand (ctrl bit 1) to keep the BLE budget.
+For an RHD2132 on the board, the SPI scan of 32 x 37 clocks needs a 24 MHz system clock. `fpgaxon_top #(.N_CH(32))` takes it from the iCE40 PLL, the design's only vendor primitive (`make synth32`: 3588 logic cells, 23 block RAMs, 27 MHz against 24 MHz). An extra compare stage in the DSP was needed to close timing at 24 MHz. `make top32` checks the 32-channel board top through its pins. The LFP stream doubles to about 310 kbit/s, so at 32 channels LFP should be enabled only on demand (ctrl bit 1) to keep the BLE budget.
 
 ## FPGA implementation
 
@@ -117,10 +117,12 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 
 | Resource | Used |
 |---|---|
-| Logic cells | 3475 / 5280 (65%) |
-| Block RAM (4 kbit) | 23 / 30 |
-| DSP blocks | 0 / 8 |
-| Max frequency | 26 MHz (12 MHz required) |
+| | 16 channels, 12 MHz | 32 channels, 24 MHz (PLL) |
+|---|---|---|
+| Logic cells | 3510 / 5280 (66%) | 3588 / 5280 (68%) |
+| Block RAM (4 kbit) | 23 / 30 | 23 / 30 |
+| DSP blocks | 0 / 8 | 0 / 8 |
+| Max frequency | 25.7 MHz | 27 MHz |
 
 **Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 

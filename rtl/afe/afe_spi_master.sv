@@ -18,7 +18,8 @@ module afe_spi_master #(
   parameter int CH_W = 4,
   parameter int CLKS_PER_FRAME = 600, // 12 MHz / 20 kS/s
   parameter int CS_HIGH_CLKS = 2, // >= 154 ns at 12 MHz
-  parameter int CAL_WAIT_CLKS = 1300 // >= 100 us between register writes and CALIBRATE
+  parameter int CAL_WAIT_CLKS = 1300, // >= 100 us between register writes and CALIBRATE
+  parameter bit LOW_RATE = 1 // total rate <= 350 kS/s (16 ch) -> low-power biases, else datasheet defaults
 )(
 
   input logic clk,
@@ -80,8 +81,8 @@ module afe_spi_master #(
   function automatic logic [7:0] init_reg(input logic [4:0] r);
     case (r)
       5'd0: init_reg = 8'hDE; // ADC reference / comparator settings (datasheet default)
-      5'd1: init_reg = 8'h44; // VDD sense on, ADC buffer bias 4 (<= 350 kS/s total)
-      5'd2: init_reg = 8'h12; // MUX bias 18 (<= 350 kS/s total)
+      5'd1: init_reg = LOW_RATE ? 8'h44 : 8'h42; // VDD sense on, ADC buffer bias 4 (<= 350 kS/s) or 2
+      5'd2: init_reg = LOW_RATE ? 8'h12 : 8'h04; // MUX bias 18 (<= 350 kS/s) or 4 (datasheet default)
       5'd3: init_reg = 8'h00; // temp sensor off, digout low
       5'd4: init_reg = 8'hDB; // weak MISO, twoscomp, DSP offset removal on, N = 11 (~1.6 Hz)
       5'd5: init_reg = 8'h00; // impedance check off

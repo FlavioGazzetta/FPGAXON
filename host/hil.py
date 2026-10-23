@@ -66,8 +66,9 @@ def main():
     ap.add_argument("--serial")
     ap.add_argument("--baud", type=int, default=1_000_000)
     ap.add_argument("--check", help="uplink capture (hex, one byte per line) to compare")
+    ap.add_argument("--n-ch", type=int, default=16)
     args = ap.parse_args()
-    chip = ChipConfig()
+    chip = ChipConfig(n_ch=args.n_ch)
     codes = load_samples(args.samples, chip.n_ch, args.frames)
     dl = downlink(codes)
 

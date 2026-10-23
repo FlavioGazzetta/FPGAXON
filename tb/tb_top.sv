@@ -4,9 +4,12 @@
 // downlink stream from host/hil.py on uart_rxd (replay mode + sample frames)
 // and decodes uart_txd back into bytes; host/hil.py --check compares them with
 // the Python model. The front end is absent (MISO low), as on a bare iCEBreaker.
-module tb_top;
+module tb_top #(
+  parameter int N_CH = 16
+);
 
-  localparam int DIV = 4; // 3 Mbaud at 12 MHz
+  localparam int DIV = 4; // 3 Mbaud at 12 MHz, 6 Mbaud at 24 MHz
+  localparam real T_HALF = N_CH > 16 ? 20.833 : 41.667; // the PLL clock (24 MHz) is driven directly
 
   logic clk = 1'b0;
   logic uart_rxd = 1'b1;
@@ -21,9 +24,10 @@ module tb_top;
   int n_out = 0;
   logic sending = 1'b1;
 
-  always #41.667 clk = ~clk; // 12 MHz
+  always #(T_HALF) clk = ~clk;
 
   fpgaxon_top #(
+    .N_CH(N_CH),
     .BAUD_DIV(DIV)
   ) dut (
     .clk(clk),

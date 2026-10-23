@@ -1,8 +1,14 @@
+// iCEBreaker board top. N_CH = 16 (RHD2216) runs from the 12 MHz oscillator;
+// N_CH = 32 (RHD2132) needs a 32-word SPI scan per 50 us frame and runs from the
+// iCE40 PLL at 24 MHz. The PLL is the only vendor primitive in the design.
 module fpgaxon_top #(
-  parameter int BAUD_DIV = 12 // clocks per UART bit: 12 -> 1 Mbaud, 4 -> 3 Mbaud
+  parameter int N_CH = 16,
+  parameter int CH_W = $clog2(N_CH),
+  parameter int CLK_MHZ = N_CH > 16 ? 24 : 12,
+  parameter int BAUD_DIV = CLK_MHZ // clocks per UART bit: CLK_MHZ -> 1 Mbaud
 )(
 
-  input logic clk, // 12 MHz
+  input logic clk, // 12 MHz oscillator
   input logic btn_n,
   output logic uart_txd, // 1 Mbaud to the host
   input logic uart_rxd, // configuration commands from the host
@@ -16,11 +22,38 @@ module fpgaxon_top #(
 
 );
 
-  localparam int N_CH = 16;
-  localparam int CH_W = 4;
+  localparam int CLKS_PER_FRAME = CLK_MHZ * 50; // 20 kS/s per channel
 
-  logic [7:0] por = '0; // power-on reset, also held by the button
+  logic clk_sys;
+  logic pll_lock;
+  logic [7:0] por = '0; // power-on reset, also held by the button and until the PLL locks
   logic rst_n;
+
+  generate
+    if (CLK_MHZ == 12) begin : g_noclk
+      assign clk_sys = clk;
+      assign pll_lock = 1'b1;
+    end else begin : g_pll
+`ifdef SYNTHESIS
+      SB_PLL40_PAD #( // icepll -i 12 -o 24
+        .FEEDBACK_PATH("SIMPLE"),
+        .DIVR(4'b0000),
+        .DIVF(7'b0111111),
+        .DIVQ(3'b101),
+        .FILTER_RANGE(3'b001)
+      ) pll (
+        .PACKAGEPIN(clk),
+        .PLLOUTGLOBAL(clk_sys),
+        .LOCK(pll_lock),
+        .RESETB(1'b1),
+        .BYPASS(1'b0)
+      );
+`else
+      assign clk_sys = clk; // simulation: the testbench drives the system clock directly
+      assign pll_lock = 1'b1;
+`endif
+    end
+  endgenerate
 
   logic smp_valid;
   logic smp_ready;
@@ -45,12 +78,12 @@ module fpgaxon_top #(
   logic rx_ferr;
   logic spike;
 
-  logic [19:0] spike_led = '0; // ~87 ms flash at 12 MHz
+  logic [20:0] spike_led = '0; // ~87 ms flash at 24 MHz, ~170 ms at 12 MHz
 
   assign rst_n = por[7];
 
-  always_ff @(posedge clk) begin
-    if (!btn_n) begin
+  always_ff @(posedge clk_sys) begin
+    if (!btn_n || !pll_lock) begin
       por <= '0;
     end else if (!por[7]) begin
       por <= por + 1'b1;
@@ -60,9 +93,11 @@ module fpgaxon_top #(
   afe_spi_master #(
     .N_CH(N_CH),
     .CH_W(CH_W),
-    .CLKS_PER_FRAME(600)
+    .CLKS_PER_FRAME(CLKS_PER_FRAME),
+    .CAL_WAIT_CLKS(CLK_MHZ * 110),
+    .LOW_RATE(N_CH <= 16)
   ) afe (
-    .clk(clk),
+    .clk(clk_sys),
     .rst_n(rst_n),
     .enable(1'b1),
     .cs_n(afe_cs_n),
@@ -83,7 +118,7 @@ module fpgaxon_top #(
     .N_CH(N_CH),
     .CH_W(CH_W)
   ) core (
-    .clk(clk),
+    .clk(clk_sys),
     .rst_n(rst_n),
     .cmd_valid(cmd_valid),
     .cmd_data(cmd_data),
@@ -106,7 +141,7 @@ module fpgaxon_top #(
   uart_rx #(
     .CLKS_PER_BIT(BAUD_DIV)
   ) urx (
-    .clk(clk),
+    .clk(clk_sys),
     .rst_n(rst_n),
     .rx(uart_rxd),
     .m_valid(cmd_valid),
@@ -117,7 +152,7 @@ module fpgaxon_top #(
   uart_tx #(
     .CLKS_PER_BIT(BAUD_DIV)
   ) uart (
-    .clk(clk),
+    .clk(clk_sys),
     .rst_n(rst_n),
     .s_valid(b_valid),
     .s_ready(b_ready),
@@ -125,7 +160,7 @@ module fpgaxon_top #(
     .tx(uart_txd)
   );
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk_sys) begin
     if (spike) begin
       spike_led <= '1;
     end else if (spike_led != '0) begin

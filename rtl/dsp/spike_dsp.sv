@@ -55,7 +55,7 @@ module spike_dsp #(
   localparam int SDEC_W = $clog2(SBP_DEC);
   localparam logic [CNT_W-1:0] WIN_C = CNT_W'(WIN);
 
-  typedef enum logic [2:0] {INIT, IDLE, READ, HP1, HP2, DETECT} state_t;
+  typedef enum logic [2:0] {INIT, IDLE, READ, HP1, HP2, CMP, DETECT} state_t;
 
   state_t state;
   state_t next_state;
@@ -98,6 +98,13 @@ module spike_dsp #(
   logic signed [X_W-1:0] hp;
   logic [NM_W+7:0] thr_full;
   logic [16:0] ahp;
+  logic [16:0] ahp_c;
+  logic up_c;
+  logic trig_c;
+  logic lt_pk_c;
+  logic gt_mx_c;
+  logic lt_pk;
+  logic gt_mx;
   logic [NM_W-1:0] step;
   logic [NM_W-1:0] nmn;
   logic up;
@@ -144,7 +151,8 @@ module spike_dsp #(
       IDLE: next_state = s_valid ? READ : IDLE;
       READ: next_state = HP1;
       HP1: next_state = HP2;
-      HP2: next_state = DETECT;
+      HP2: next_state = CMP;
+      CMP: next_state = DETECT;
       DETECT: next_state = IDLE;
       default: next_state = IDLE;
     endcase
@@ -216,10 +224,24 @@ module spike_dsp #(
     end
   end
 
+  // CMP stage: all comparisons are registered here, DETECT only selects and adds
+  assign ahp_c = hp_r[X_W-1] ? 17'(-$signed({hp_r[X_W-1], hp_r})) : {1'b0, hp_r};
+
+  always_ff @(posedge clk) begin
+    if (state == CMP) begin
+      ahp <= ahp_c;
+      up <= {ahp_c, 4'b0} > 21'(nm);
+      trig_c <= hp_ext < neg_thr;
+      lt_pk_c <= hp_r < pk;
+      gt_mx_c <= hp_r > mx;
+    end
+  end
+
+  assign lt_pk = lt_pk_c;
+  assign gt_mx = gt_mx_c;
+
   // median tracker: step towards |hp| by a fraction of the estimate -> converges to median |hp|
-  assign ahp = hp_r[X_W-1] ? 17'(-$signed({hp_r[X_W-1], hp_r})) : {1'b0, hp_r};
   assign step = (nm >> K_N) == '0 ? NM_W'(1) : nm >> K_N;
-  assign up = {ahp, 4'b0} > 21'(nm);
   assign nmn = up ? nm + step : nm - ((step > nm) ? nm : step);
 
   // spike-band power: sum of |hp| over the bin
@@ -230,15 +252,15 @@ module spike_dsp #(
   assign hp_ext = (THR_W+1)'(hp_r);
   assign neg_thr = -$signed({1'b0, thr_r});
   assign idle = cnt == '0;
-  assign trig = idle && armed && hp_ext < neg_thr; // negative crossing -> extracellular spikes point down
+  assign trig = idle && armed && trig_c; // negative crossing -> extracellular spikes point down
   assign emit = !idle && cnt == CNT_W'(1); // window ends on this sample
-  assign pk_n = !idle ? ((hp_r < pk) ? hp_r : pk) : (trig ? hp_r : pk);
+  assign pk_n = !idle ? (lt_pk ? hp_r : pk) : (trig ? hp_r : pk);
   assign cnt_n = !idle ? cnt - 1'b1 : (trig ? WIN_C : '0);
 
   // waveform features: a new minimum restarts the search for the positive peak after it
   assign k = K_W'(WIN + 1 - int'(cnt));
-  assign newmin = !idle && hp_r < pk;
-  assign newmax = !idle && !newmin && hp_r > mx;
+  assign newmin = !idle && lt_pk;
+  assign newmax = !idle && !newmin && gt_mx;
   assign tp_n = newmin ? k : (trig ? '0 : tp);
   assign mx_n = (newmin || newmax || trig) ? hp_r : mx;
   assign mp_n = (newmin || newmax) ? k : (trig ? '0 : mp);

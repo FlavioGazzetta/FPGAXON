@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check check32 test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check check32 synth32 top32 test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -63,6 +63,13 @@ top: $(OUT)/samples.hex
 	$(OUT)/obj_tb_top/tb_top +in=$(OUT)/downlink.hex +out=$(OUT)/top_out.hex
 	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --check $(OUT)/top_out.hex
 
+# 32-channel board top through its pins (uses the 4 x 8 data from check32)
+top32: check32
+	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module tb_top -GN_CH=32 -Mdir $(OUT)/obj_tb_top32 -o tb_top32 tb/tb_top.sv $(TOP_RTL)
+	$(PY) host/hil.py --n-ch 32 --samples $(OUT)/ch32/samples.hex --frames 6000 --write-hex $(OUT)/ch32/downlink.hex
+	$(OUT)/obj_tb_top32/tb_top32 +in=$(OUT)/ch32/downlink.hex +out=$(OUT)/ch32/top_out.hex
+	$(PY) host/hil.py --n-ch 32 --samples $(OUT)/ch32/samples.hex --frames 6000 --check $(OUT)/ch32/top_out.hex
+
 host: check
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
@@ -80,6 +87,15 @@ $(BUILD)/fpgaxon.asc: $(BUILD)/fpgaxon.json syn/icebreaker.pcf
 	@grep -E "Max frequency|ICESTORM_LC|ICESTORM_RAM|ICESTORM_DSP" $(BUILD)/nextpnr.log | tail -6
 $(BUILD)/fpgaxon.bin: $(BUILD)/fpgaxon.asc
 	icepack $< $@
+
+# 32-channel board build (RHD2132, 24 MHz from the PLL)
+synth32:
+	@mkdir -p $(BUILD)
+	yosys -q -l $(BUILD)/yosys32.log -p "read_verilog -sv $(TOP_RTL); chparam -set N_CH 32 fpgaxon_top; synth_ice40 -top fpgaxon_top -json $(BUILD)/fpgaxon32.json"
+	nextpnr-ice40 --up5k --package sg48 --freq 24 --json $(BUILD)/fpgaxon32.json --pcf syn/icebreaker.pcf \
+	  --asc $(BUILD)/fpgaxon32.asc --log $(BUILD)/nextpnr32.log -q
+	@grep -E "Max frequency|ICESTORM_LC|ICESTORM_RAM|ICESTORM_PLL" $(BUILD)/nextpnr32.log | tail -5
+	icepack $(BUILD)/fpgaxon32.asc $(BUILD)/fpgaxon32.bin
 
 blender: $(OUT)/samples.hex
 	$(BLENDER) -b --factory-startup -P blender/build_scene.py -- --data $(OUT)/blender_data.json --out $(OUT)

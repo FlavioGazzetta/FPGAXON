@@ -41,11 +41,11 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | Bandwidth | 5.12 Mbit/s raw to 208 kbit/s uplink (25x less), within BLE throughput |
 | Waveform features | trough-to-peak width 0.45 ms (pyramidal) vs 0.25 ms (interneurons): cell type from width 87% (balanced); host k-means sorting purity 84% (trough only: 76%, unsorted: 70%) |
 | Velocity decoding (held-out, 16 channels, Kalman filter) | R² = 0.56 (x), 0.76 (y) from spike-band power; 0.53 / 0.79 from spikes + SBP + LFP |
-| iCE40 UP5K usage | 65% logic cells, 23/30 block RAMs, 0 DSPs |
-| Timing | 26 MHz achieved, 12 MHz required |
+| iCE40 UP5K usage | 66% logic cells, 23/30 block RAMs, 0 DSPs (16 ch); 68% at 32 ch |
+| Timing | 25.7 MHz achieved, 12 MHz required (16 ch); 27 MHz against 24 MHz from the PLL (32 ch) |
 | RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure; full chip through its UART pins (replay) bit-exact on 6,000 frames |
 | Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
-| 32 channels (4 x 8 array, `make check32`) | RTL bit-exact; Kalman R² 0.71 / 0.87 from SBP |
+| 32 channels (4 x 8 array, `make check32`, `make top32`, `make synth32`) | core and board top bit-exact; Kalman R² 0.71 / 0.87 from SBP; fits the iCE40 with the PLL at 24 MHz |
 | Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
 | Power budget | about 22 mW (AFE 7.6, FPGA ~2, BLE ~9.5, losses) → +0.65 °C, under the 1 °C limit; a coin cell lasts only 2–3 h, so inductive power is needed |
 | Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
