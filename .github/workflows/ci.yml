@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r sim/requirements.txt
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+      - name: lint
+        run: make lint
+      - name: simulation, bit-exact RTL checks, protocol and full-chip tests
+        run: make test
+      - name: 32-channel core and board top
+        run: make top32
+      - name: iCE40 builds (16 ch at 12 MHz, 32 ch at 24 MHz)
+        run: make synth synth32
