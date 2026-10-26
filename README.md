@@ -50,6 +50,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | 32 channels (4 x 8 array, `make check32`, `make top32`, `make synth32`) | core and board top bit-exact; Kalman R² 0.71 / 0.87 from SBP; fits the iCE40 with the PLL at 24 MHz |
 | Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
 | Power budget | about 22 mW (AFE 7.6, FPGA ~2, BLE ~9.5, losses) → +0.65 °C, under the 1 °C limit; a coin cell lasts only 2–3 h, so inductive power is needed |
+| Formal verification | COBS encoder round trip and FIFO proven for all time (SymbiYosys, ABC PDR) |
 | Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
 
 With 16 channels, threshold crossings alone decode poorly (R² ≈ 0.0 / 0.2), while spike-band power, which also captures the many small distant units, decodes well. This matches Nason et al. (2020) and is why the chip sends SBP.
@@ -83,7 +84,8 @@ pip install -r sim/requirements.txt
 
 make sim       # brain model + bit-exact chip model + decoders -> out/ (about 45 s)
 make check     # RTL testbench on the simulated data, compared with the Python model
-make test      # check + SPI/Intan, UART, downlink, host-receiver and full-chip replay tests
+make test      # check + sorting, SPI/Intan, UART, downlink, host-receiver, full-chip replay tests and formal proofs
+make formal    # formal proofs only
 make lint      # Verilator lint of the whole design
 make sort      # learn sorting centroids, load them over the downlink, check the sorted stream
 make check32   # the core at 32 channels (4 x 8 array) against the model

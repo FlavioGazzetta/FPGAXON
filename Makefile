@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort check32 synth32 top32 test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal check32 synth32 top32 test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -48,6 +48,10 @@ cmd:
 	$(call vbuild,tb_cmd,tb/tb_cmd.sv rtl/link/uart_rx.sv rtl/link/cmd_dec.sv)
 	$(OUT)/obj_tb_cmd/tb_cmd
 
+# formal proofs (SymbiYosys): COBS encoder round trip, FIFO against a reference queue
+formal:
+	cd formal && sby -f cobs.sby prove && sby -f cobs.sby cover && sby -f fifo.sby
+
 # on-chip spike sorting: learn centroids, load them over the downlink, check the sorted stream
 sort: rtl
 	$(PY) sim/make_sorting.py --dataset $(OUT)/dataset.npz --json $(OUT)/centroids.json --hex $(OUT)/centroids.hex
@@ -80,7 +84,7 @@ host: check
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
 
-test: check sort spi uart cmd host top
+test: check sort spi uart cmd host top formal
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)
@@ -114,4 +118,4 @@ anim: $(OUT)/samples.hex
 	$(PY) -c "import glob; from PIL import Image; f=[Image.open(p).convert('RGB').resize((480,270), Image.LANCZOS).quantize(64, dither=Image.Dither.NONE) for p in sorted(glob.glob('$(OUT)/renders/array_anim/*.png'))[::2]]; f[0].save('docs/images/array_anim.gif', save_all=True, append_images=f[1:], duration=160, loop=0, optimize=True)"
 
 clean:
-	rm -rf $(OUT) $(BUILD)
+	rm -rf $(OUT) $(BUILD) formal/cobs_prove formal/cobs_cover formal/fifo_prove

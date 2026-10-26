@@ -5,3 +5,8 @@ __pycache__/
 *.blend1
 syn/build/
 blender/assets/brain.*
+formal/*_prove/
+formal/*_cover/
+formal/*_bmc/
+formal/cobs/
+formal/fifo/

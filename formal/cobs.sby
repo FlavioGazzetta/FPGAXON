@@ -1,0 +1,21 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+cover: depth 40
+
+[engines]
+prove: abc pdr
+cover: smtbmc boolector
+
+[script]
+read_verilog -sv -formal cobs_enc.sv
+read_verilog -sv -formal cobs_formal.sv
+prep -flatten -top cobs_formal
+
+[files]
+../rtl/link/cobs_enc.sv
+cobs_formal.sv

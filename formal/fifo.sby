@@ -1,0 +1,17 @@
+[tasks]
+prove
+
+[options]
+prove: mode prove
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -sv -formal sync_fifo.sv
+read_verilog -sv -formal fifo_formal.sv
+prep -flatten -top fifo_formal
+
+[files]
+../rtl/common/sync_fifo.sv
+fifo_formal.sv

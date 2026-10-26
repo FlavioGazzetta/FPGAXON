@@ -159,6 +159,10 @@ The radio is the largest consumer. Sending LFP only on demand, and a narrower AF
 5. `tb/tb_top.sv` tests the whole board top level through its pins only. It sends replay-mode commands and 6,000 sample frames on `uart_rxd`, decodes `uart_txd`, and `host/hil.py --check` requires a bit-exact match with the model.
 6. `tb/tb_uart_tx.sv` decodes the UART line back into bytes. `tb/tb_cmd.sv` checks the downlink, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
 
+7. Formal proofs (`make formal`, SymbiYosys with ABC PDR), unbounded:
+   - `cobs_enc`: for any packet stream of 1–6 bytes and any backpressure, the output decodes back to exactly the input, and `00` appears only as the delimiter. A cover trace shows the property is not vacuous.
+   - `sync_fifo`: against a reference queue model, data comes out in order and unchanged, empty and full are exact, and pushes into a full FIFO are dropped.
+
 All testbenches run on Verilator (`--binary --timing`). `make lint` lints the full design with Verilator and checks that Yosys parses it.
 
 ## Model assumptions and limitations
