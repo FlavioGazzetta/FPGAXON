@@ -65,7 +65,7 @@ The host clusters a short recording per channel, using k-means on (trough, posit
 
 The sorter works on events as they leave the FIFO, at the uplink's pace. It takes 3 clocks per slot (read, registered absolute differences, sum and compare), so 12 clocks per event. In an earlier placement right after the DSP, it had to finish within the 6-clock event spacing, and that broke timing at 24 MHz.
 
-On held-out data (centroids learned on the first 30 s, chip rule applied to the last 30 s), purity is 84%, against 70% if every event on a channel is one unit. That matches offline k-means. `make sort` checks the RTL bit for bit with centroids loaded over the downlink.
+On held-out data (centroids learned on the first 30 s, chip rule applied to the last 30 s), purity is 84%, against 70% if every event on a channel is one unit. That matches offline k-means. `make sort` checks the RTL bit for bit with centroids loaded over the downlink. Sorting adds little to velocity decoding here (Kalman R²: SBP 0.56 / 0.76, SBP + sorted units 0.60 / 0.76, sorted units alone 0.18 / 0.02). This agrees with reports that BCI decoders do not need sorted units. Its use is in identifying units and cell types, not in decoding.
 
 ### Buffers
 
