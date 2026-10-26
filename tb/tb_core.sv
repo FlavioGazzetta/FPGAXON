@@ -25,6 +25,9 @@ module tb_core #(
   logic [7:0] cmd_err;
   logic [7:0] nocar_cmd [7] = '{8'h05, 8'h10, 8'h01, 8'h0E, 8'h5D, 8'h01, 8'h00}; // write ctrl = 0E (CAR off)
   logic cfg_done = 1'b0;
+  string cmds_name;
+  int fcmd;
+  logic [7:0] cb;
   logic spike;
 
   string fin_name;
@@ -90,6 +93,18 @@ module tb_core #(
       end
       @(negedge clk);
       cmd_valid = 1'b0;
+      repeat (4) @(negedge clk);
+    end
+    if ($value$plusargs("cmds=%s", cmds_name)) begin // downlink commands from a file (e.g. centroids)
+      fcmd = $fopen(cmds_name, "r");
+      while ($fscanf(fcmd, "%h\n", cb) == 1) begin
+        @(negedge clk);
+        cmd_valid = 1'b1;
+        cmd_data = cb;
+        @(negedge clk);
+        cmd_valid = 1'b0; // one byte per two clocks, faster than any UART
+      end
+      $fclose(fcmd);
       repeat (4) @(negedge clk);
     end
     cfg_done = 1'b1;

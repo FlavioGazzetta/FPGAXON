@@ -268,3 +268,38 @@ def feature_stats(events, ext, exc, chip, k_clusters=3, seed=0):
                 n_rs=int(len(w_rs)), n_fs=int(len(w_fs)),
                 celltype_balanced_acc=float(best),
                 sorting_purity=float(pur_num / pur_den) if pur_den else float("nan"))
+
+
+def label_events(events, ext, chip, min_uv=40.0):
+    """Ground-truth neuron for each event: the biggest simulated spike on its channel
+    within [-0.25, +1] ms of the crossing (-1 if none above min_uv)."""
+    amp = ext["amp"]
+    order = np.argsort(ext["spk_samp"])
+    s_t, s_n = ext["spk_samp"][order], ext["spk_nid"][order]
+    lo, hi = -int(0.25e-3 * chip.fs), int(1e-3 * chip.fs)
+    lab = np.full(len(events), -1)
+    for i, (ts, ch) in enumerate(events[:, :2]):
+        a = np.searchsorted(s_t, ts + lo)
+        b = np.searchsorted(s_t, ts + hi)
+        if b > a:
+            cand = s_n[a:b]
+            j = cand[np.argmax(amp[ch, cand])]
+            if amp[ch, j] > min_uv:
+                lab[i] = j
+    return lab
+
+
+def onchip_sorting(events, ext, chip):
+    """Learn centroids on the first half of the recording (host), sort the second
+    half with the chip's rule, and score purity against ground truth."""
+    from . import sorting
+    half = events[:, 0] < events[:, 0].max() / 2
+    cents = sorting.learn(events[half], chip.n_ch)
+    test = events[~half]
+    units = sorting.assign(test, cents)
+    lab = label_events(test, ext, chip)
+    unsorted = np.zeros(len(test), np.int64)                      # one unit per channel
+    return dict(purity=float(sorting.purity(test[:, 1], units, lab)),
+                purity_unsorted=float(sorting.purity(test[:, 1], unsorted, lab)),
+                n_centroids=int(sum(len(v) for v in cents.values())),
+                sorted_frac=float((units != sorting.UNSORTED).mean()))

@@ -11,7 +11,9 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fpgaxon_sim import dsp_ref, packets  # noqa: E402
+import json  # noqa: E402
+
+from fpgaxon_sim import dsp_ref, packets, sorting  # noqa: E402
 from fpgaxon_sim.config import ChipConfig  # noqa: E402
 
 
@@ -22,6 +24,7 @@ def main():
     ap.add_argument("--rtl", default=os.path.join(root, "out", "rtl_out.hex"))
     ap.add_argument("--nocar", action="store_true", help="RTL ran with car_en = 0")
     ap.add_argument("--n-ch", type=int, default=16)
+    ap.add_argument("--centroids", help="JSON of the centroids loaded into the chip's sorter")
     args = ap.parse_args()
     chip = ChipConfig(car=not args.nocar, n_ch=args.n_ch)
 
@@ -31,6 +34,11 @@ def main():
     codes = u[: n_frames * chip.n_ch].view(np.int16).reshape(n_frames, chip.n_ch).T
 
     ref_ev, ref_lfp, dbg = dsp_ref.run(codes, chip)
+    cents = {}
+    if args.centroids:
+        with open(args.centroids) as f:
+            cents = {int(k): [tuple(c) for c in v] for k, v in json.load(f).items()}
+    ref_ev = np.concatenate([ref_ev, sorting.assign(ref_ev, cents)[:, None]], 1)
     ref_sbp = dbg["sbp"]
     with open(args.rtl) as f:
         data = bytes(int(line, 16) for line in f if line.strip())

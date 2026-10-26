@@ -88,6 +88,8 @@ def main():
     )
     feats = evaluate.feature_stats(events, ext, pop["exc"], chip)
     summary["waveform_features"] = feats
+    srt = evaluate.onchip_sorting(events, ext, chip)
+    summary["onchip_sorting"] = srt
     pw = power.budget(n_ch=chip.n_ch, fs=chip.fs, f_hi_khz=sim.afe_fh_hz / 1000, uplink_bps=up_bps)
     summary["power"] = {k: v for k, v in pw.items() if k != "rows"}
     summary["power"]["rows"] = [(n, mw) for n, mw, _ in pw["rows"]]
@@ -126,6 +128,9 @@ def main():
           f"{feats['width_fs_median']:.0f} (FS, n={feats['n_fs']}); cell type from width "
           f"{feats['celltype_balanced_acc'] * 100:.0f}% (balanced); k-means sorting purity "
           f"{feats['sorting_purity'] * 100:.0f}%")
+    print(f"on-chip sorting (centroids learned on the first 30 s, applied to the last 30 s): purity "
+          f"{srt['purity'] * 100:.0f}% vs {srt['purity_unsorted'] * 100:.0f}% unsorted, "
+          f"{srt['n_centroids']} centroids, {srt['sorted_frac'] * 100:.0f}% of events sorted")
     print("power budget:\n" + power.report(pw))
     print("Kalman R2 (SBP) vs channels: " + "  ".join(f"{k}:{m:.2f}" for k, (m, sd) in curve.items()))
 

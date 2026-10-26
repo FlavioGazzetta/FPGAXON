@@ -4,7 +4,7 @@ VERILATOR ?= verilator
 OUT       := out
 BUILD     := syn/build
 
-CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/car.sv rtl/dsp/spike_dsp.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/link/cmd_dec.sv rtl/top/fpgaxon_core.sv
+CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/car.sv rtl/dsp/spike_dsp.sv rtl/dsp/sorter.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/link/cmd_dec.sv rtl/top/fpgaxon_core.sv
 TOP_RTL   := $(CORE_RTL) rtl/afe/afe_spi_master.sv rtl/link/uart_rx.sv rtl/link/uart_tx.sv rtl/top/fpgaxon_top.sv
 
 VFLAGS    := -sv --timing --timescale 1ns/1ps --assert -Wno-fatal -Wno-MULTITOP
@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check check32 synth32 top32 test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort check32 synth32 top32 test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -48,6 +48,12 @@ cmd:
 	$(call vbuild,tb_cmd,tb/tb_cmd.sv rtl/link/uart_rx.sv rtl/link/cmd_dec.sv)
 	$(OUT)/obj_tb_cmd/tb_cmd
 
+# on-chip spike sorting: learn centroids, load them over the downlink, check the sorted stream
+sort: rtl
+	$(PY) sim/make_sorting.py --dataset $(OUT)/dataset.npz --json $(OUT)/centroids.json --hex $(OUT)/centroids.hex
+	$(OUT)/obj_tb_core/tb_core +samples=$(OUT)/samples.hex +out=$(OUT)/rtl_sorted.hex +cmds=$(OUT)/centroids.hex
+	$(PY) sim/check_rtl.py --samples $(OUT)/samples.hex --rtl $(OUT)/rtl_sorted.hex --centroids $(OUT)/centroids.json
+
 # the core at 32 channels (e.g. an RHD2132 front end): 4 x 8 array, bit-exact check
 check32:
 	$(PY) sim/run_sim.py --cols 8 --rtl-seconds 0.6 --no-plots --out $(OUT)/ch32
@@ -74,7 +80,7 @@ host: check
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
 
-test: check spi uart cmd host top
+test: check sort spi uart cmd host top
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)

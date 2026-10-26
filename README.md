@@ -26,6 +26,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
    - adaptive threshold at 4.5σ, with σ from a running median of |x| (robust to the spikes themselves)
    - negative threshold crossing, then a 1 ms peak search that also measures each spike's positive peak and trough-to-peak width (waveform features for cell typing and spike sorting on the host)
    - spike-band power (mean |x| per 10 ms per channel), the most informative low-power feature for decoding
+   - on-chip spike sorting: each spike is assigned to the nearest of up to 4 per-channel unit centroids, which the host learns from a short recording and loads over the downlink
    - packetizer with CRC-16 per packet and COBS framing, so the host resynchronises after any corrupted byte
    - downlink: threshold, CAR, stream enables and channel mask are set by CRC-checked commands over the UART, each acknowledged
    - replay mode: ADC frames can come over the downlink instead of the front end, for hardware-in-the-loop tests
@@ -39,10 +40,11 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | Spike detection | 97% of spikes from units ≥ 120 µV, 83% from units ≥ 80 µV, 0.08 false events/s per channel |
 | Common-average reference | false events 3x lower (0.25 → 0.08 /s per channel), threshold 10% lower |
 | Bandwidth | 5.12 Mbit/s raw to 208 kbit/s uplink (25x less), within BLE throughput |
+| On-chip spike sorting (held out) | purity 84% vs 70% unsorted, centroids learned on the first 30 s and applied by the chip to the last 30 s |
 | Waveform features | trough-to-peak width 0.45 ms (pyramidal) vs 0.25 ms (interneurons): cell type from width 87% (balanced); host k-means sorting purity 84% (trough only: 76%, unsorted: 70%) |
 | Velocity decoding (held-out, 16 channels, Kalman filter) | R² = 0.56 (x), 0.76 (y) from spike-band power; 0.53 / 0.79 from spikes + SBP + LFP |
-| iCE40 UP5K usage | 66% logic cells, 23/30 block RAMs, 0 DSPs (16 ch); 68% at 32 ch |
-| Timing | 25.7 MHz achieved, 12 MHz required (16 ch); 27 MHz against 24 MHz from the PLL (32 ch) |
+| iCE40 UP5K usage | 76% logic cells, 26/30 block RAMs, 0 DSPs (16 ch); 78% at 32 ch |
+| Timing | 26.9 MHz achieved, 12 MHz required (16 ch); 26.4 MHz against 24 MHz from the PLL (32 ch) |
 | RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure; full chip through its UART pins (replay) bit-exact on 6,000 frames |
 | Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
 | 32 channels (4 x 8 array, `make check32`, `make top32`, `make synth32`) | core and board top bit-exact; Kalman R² 0.71 / 0.87 from SBP; fits the iCE40 with the PLL at 24 MHz |
@@ -83,6 +85,7 @@ make sim       # brain model + bit-exact chip model + decoders -> out/ (about 45
 make check     # RTL testbench on the simulated data, compared with the Python model
 make test      # check + SPI/Intan, UART, downlink, host-receiver and full-chip replay tests
 make lint      # Verilator lint of the whole design
+make sort      # learn sorting centroids, load them over the downlink, check the sorted stream
 make check32   # the core at 32 channels (4 x 8 array) against the model
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
 make blender   # build the 3D scene and render stills -> out/renders/ (about 1.5 min)
@@ -99,7 +102,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 | Path | Contents |
 |---|---|
 | [sim/](sim) | brain model, electrode/AFE/ADC model, bit-exact chip model, evaluation, decoders |
-| [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (car, spike_dsp), `link/` (packetizer, cobs_enc, cmd_dec, uart_tx, uart_rx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
+| [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (car, spike_dsp, sorter), `link/` (packetizer, cobs_enc, cmd_dec, uart_tx, uart_rx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
 | [tb/](tb) | testbenches, including a behavioural Intan RHD2216 |
 | [host/](host) | uplink receiver and online decoder |
 | [syn/](syn) | iCE40 pin constraints |
@@ -117,7 +120,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 - [ ] Bluetooth LE uplink: BLE module fed by the packetizer
 - [x] Downlink for configuration (threshold, CAR, stream enables, channel mask)
 - [x] Waveform features per spike (positive peak, trough-to-peak width)
-- [ ] On-chip spike sorting (template matching)
+- [x] On-chip spike sorting (nearest centroid on waveform features, centroids from the host)
 - [ ] Stimulation path for closed-loop operation
 - [ ] Real brain mesh, parametric CAD for the housing, KiCad PCB
 - [ ] ASIC flow (OpenLane, sky130) for area and power numbers

@@ -68,11 +68,11 @@ class StreamParser:
                 self.stats["crc_errors"] += 1
                 continue
             t = body[0]
-            if t == packets.T_SPIKE and len(body) == 11:
+            if t == packets.T_SPIKE and len(body) == 12:
                 ts = int.from_bytes(body[2:6], "big")
                 pk = int.from_bytes(body[6:8], "big", signed=True)
                 pos = int.from_bytes(body[8:10], "big", signed=True)
-                out.append(("spike", ts, body[1], pk, pos, body[10]))
+                out.append(("spike", ts, body[1], pk, pos, body[10], body[11]))
                 self.stats["spikes"] += 1
             elif t == packets.T_ACK and len(body) == 3:
                 out.append(("ack", body[1], body[2]))

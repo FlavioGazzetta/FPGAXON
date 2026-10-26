@@ -59,6 +59,14 @@ The median tracker replaced a mean-of-abs(x) estimator. At equal false-event rat
 
 **Waveform features.** The trough-to-peak width separates the two simulated cell classes: the median is 9 samples (0.45 ms) for pyramidal cells and 5 (0.25 ms) for fast-spiking interneurons, matching the 0.4–0.7 ms and 0.15–0.35 ms ranges in the literature. Width alone gives the cell type with 87% balanced accuracy. On the host, k-means on (trough, positive peak, width) per channel sorts events with 84% purity, against 76% with the trough alone and 70% without sorting (`evaluate.feature_stats`). The features cost 3 bytes per spike.
 
+### Spike sorting (`rtl/dsp/sorter.sv`, model `sim/fpgaxon_sim/sorting.py`)
+
+The host clusters a short recording per channel, using k-means on (trough, positive peak, 16 x width), and loads up to 4 centroids per channel with downlink command `30 ch slot pk pos width valid`. The chip then gives each spike the unit of the nearest valid centroid by L1 distance, which needs adders only. The unit ID (FF if the channel has no centroids) is the last byte of the spike packet.
+
+The sorter works on events as they leave the FIFO, at the uplink's pace. It takes 3 clocks per slot (read, registered absolute differences, sum and compare), so 12 clocks per event. In an earlier placement right after the DSP, it had to finish within the 6-clock event spacing, and that broke timing at 24 MHz.
+
+On held-out data (centroids learned on the first 30 s, chip rule applied to the last 30 s), purity is 84%, against 70% if every event on a channel is one unit. That matches offline k-means. `make sort` checks the RTL bit for bit with centroids loaded over the downlink.
+
 ### Buffers
 
 - **Event FIFO:** 64 x 76 bits. Events are dropped when it is full and counted in `ev_overflows`.
@@ -70,7 +78,7 @@ Payload fields are big-endian. Each payload is followed by its CRC-16/CCITT-FALS
 
 | Packet | Payload bytes | Layout | On air |
 |---|---|---|---|
-| Spike | 11 | `01`, channel, timestamp[31:0], peak[15:0], positive peak[15:0], width | 15 B |
+| Spike | 12 | `01`, channel, timestamp[31:0], peak[15:0], positive peak[15:0], width, unit | 16 B |
 | LFP | 35 | `02`, sequence[15:0], 16 x lfp[15:0] | 39 B |
 | SBP | 35 | `03`, sequence[15:0], 16 x sbp[15:0] | 39 B |
 
@@ -109,7 +117,7 @@ LFP is still most of the uplink. Sending it only on demand would leave about 50 
 
 The core is generic in `N_CH`, which must be a power of two because CAR uses a shift. `make check32` simulates a 4 x 8 array (1,280 neurons) and checks the 32-channel core bit for bit. Decoding from SBP rises from R² 0.56 / 0.76 at 16 channels to 0.71 / 0.87 at 32.
 
-For an RHD2132 on the board, the SPI scan of 32 x 37 clocks needs a 24 MHz system clock. `fpgaxon_top #(.N_CH(32))` takes it from the iCE40 PLL, the design's only vendor primitive (`make synth32`: 3588 logic cells, 23 block RAMs, 27 MHz against 24 MHz). An extra compare stage in the DSP was needed to close timing at 24 MHz. `make top32` checks the 32-channel board top through its pins. The LFP stream doubles to about 310 kbit/s, so at 32 channels LFP should be enabled only on demand (ctrl bit 1) to keep the BLE budget.
+For an RHD2132 on the board, the SPI scan of 32 x 37 clocks needs a 24 MHz system clock. `fpgaxon_top #(.N_CH(32))` takes it from the iCE40 PLL, the design's only vendor primitive (`make synth32`: 78% of logic cells, 26 block RAMs, 26.4 MHz against 24 MHz). An extra compare stage in the DSP was needed to close timing at 24 MHz. `make top32` checks the 32-channel board top through its pins. The LFP stream doubles to about 310 kbit/s, so at 32 channels LFP should be enabled only on demand (ctrl bit 1) to keep the BLE budget.
 
 ## FPGA implementation
 
@@ -119,10 +127,10 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 |---|---|
 | | 16 channels, 12 MHz | 32 channels, 24 MHz (PLL) |
 |---|---|---|
-| Logic cells | 3510 / 5280 (66%) | 3588 / 5280 (68%) |
-| Block RAM (4 kbit) | 23 / 30 | 23 / 30 |
+| Logic cells | 4062 / 5280 (77%) | 4138 / 5280 (78%) |
+| Block RAM (4 kbit) | 26 / 30 | 26 / 30 |
 | DSP blocks | 0 / 8 | 0 / 8 |
-| Max frequency | 25.7 MHz | 27 MHz |
+| Max frequency | 26.9 MHz | 26.4 MHz |
 
 **Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 

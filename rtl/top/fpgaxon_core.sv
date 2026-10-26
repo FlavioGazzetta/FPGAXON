@@ -67,6 +67,12 @@ module fpgaxon_core #(
   logic fifo_full;
   logic fifo_rd;
   logic [79:0] fifo_dout;
+  logic sort_start;
+  logic sort_done;
+  logic [7:0] sort_unit;
+  logic cw_en;
+  logic [CH_W+1:0] cw_addr;
+  logic [40:0] cw_data;
 
   logic [15:0] lfp_mem [2*N_CH]; // two banks -> the DSP fills one while the packetizer reads the other
   logic [15:0] lfp_rdata;
@@ -104,6 +110,27 @@ module fpgaxon_core #(
   assign spike_strobe = ev_valid;
   assign ev_keep = ev_valid && spk_en && ch_mask[ev_chan];
 
+  // spike sorting on events leaving the FIFO (fifo_dout = {ts, ch[7:0], peak, pos, width})
+  sorter #(
+    .N_CH(N_CH),
+    .CH_W(CH_W)
+  ) sort (
+    .clk(clk),
+    .rst_n(rst_n),
+    .cw_en(cw_en),
+    .cw_addr(cw_addr),
+    .cw_data(cw_data),
+    .start(sort_start),
+    .chan(fifo_dout[40 +: CH_W]),
+    .peak(fifo_dout[39:24]),
+    .pos(fifo_dout[23:8]),
+    .width(fifo_dout[7:0]),
+    .done(sort_done),
+    .unit(sort_unit)
+  );
+
+
+
   cmd_dec #(
     .N_CH(N_CH),
     .CH_W(CH_W)
@@ -119,6 +146,9 @@ module fpgaxon_core #(
     .spk_en(spk_en),
     .ch_mask(ch_mask),
     .replay_en(replay_en),
+    .cw_en(cw_en),
+    .cw_addr(cw_addr),
+    .cw_data(cw_data),
     .m_valid(r_valid),
     .m_ready(r_ready),
     .m_chan(r_chan),
@@ -223,6 +253,9 @@ module fpgaxon_core #(
     .fifo_empty(fifo_empty),
     .fifo_rd(fifo_rd),
     .fifo_dout(fifo_dout),
+    .sort_start(sort_start),
+    .sort_done(sort_done),
+    .sort_unit(sort_unit),
     .lfp_done(lfp_done),
     .lfp_seq(lfp_seq),
     .lfp_raddr(lfp_raddr),

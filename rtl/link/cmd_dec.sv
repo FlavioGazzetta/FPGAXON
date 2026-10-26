@@ -5,6 +5,8 @@
 //   10 addr data                 register write
 //   20 N x sample[15:0]          one frame of ADC samples for replay (ctrl bit 4):
 //                                hardware-in-the-loop testing without a front end
+//   30 ch slot pk[15:0] pos[15:0] width valid
+//                                load a spike-sorting centroid (rtl/dsp/sorter.sv)
 // A frame with a bad CRC, a COBS error or an unknown layout is ignored (counted
 // in cmd_errors), so a corrupted command can never change the configuration.
 // Every accepted write raises ack_req with the register and its new value; the
@@ -43,6 +45,10 @@ module cmd_dec #(
   output logic [CH_W-1:0] m_chan,
   output logic [15:0] m_data,
 
+  output logic cw_en, // centroid write, one clock
+  output logic [CH_W+1:0] cw_addr, // {chan, slot}
+  output logic [40:0] cw_data, // {valid, peak, pos, width}
+
   output logic ack_req, // one clock per accepted write
   output logic [7:0] ack_addr,
   output logic [7:0] ack_data,
@@ -57,7 +63,7 @@ module cmd_dec #(
   logic block_zero; // a 00 follows the current block (code < FF)
   logic [L_W-1:0] len; // decoded bytes so far
   logic overflow;
-  logic [7:0] b0, b1, b2; // first payload bytes
+  logic [7:0] b0, b1, b2, b3, b4, b5, b6, b7, b8; // first payload bytes
   logic [15:0] crc;
   logic [7:0] last1, last2; // last two decoded bytes (CRC)
   logic [15:0] crc_at2; // CRC over everything before the last two bytes
@@ -132,6 +138,12 @@ module cmd_dec #(
           L_W'(0): b0 <= push_d;
           L_W'(1): b1 <= push_d;
           L_W'(2): b2 <= push_d;
+          L_W'(3): b3 <= push_d;
+          L_W'(4): b4 <= push_d;
+          L_W'(5): b5 <= push_d;
+          L_W'(6): b6 <= push_d;
+          L_W'(7): b7 <= push_d;
+          L_W'(8): b8 <= push_d;
           default: ;
         endcase
         buf_mem[{wbank, B_W'(len)}] <= push_d;
@@ -150,6 +162,20 @@ module cmd_dec #(
   logic good_smp;
   assign intact = frame_end && !overflow && code_left == 8'd0 && crc_at2 == {last2, last1};
   assign good = intact && len == L_W'(5) && b0 == 8'h10;
+  logic good_cen;
+  assign good_cen = intact && len == L_W'(11) && b0 == 8'h30 && b1 < 8'(N_CH) && b2 < 8'd4;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      cw_en <= 1'b0;
+    end else begin
+      cw_en <= good_cen;
+      if (good_cen) begin
+        cw_addr <= {CH_W'(b1), b2[1:0]};
+        cw_data <= {b8[0], b3, b4, b5, b6, b7};
+      end
+    end
+  end
   assign good_smp = intact && len == L_W'(MAX_LEN) && b0 == 8'h20 && replay_en && !rd_busy;
 
   // replay read-out: bytes 1+2i (high) and 2+2i (low) of the bank just completed
@@ -221,7 +247,7 @@ module cmd_dec #(
             end
           end
         endcase
-      end else if (frame_end && len != '0 && !good_smp && cmd_errors != '1) begin
+      end else if (frame_end && len != '0 && !good_smp && !good_cen && cmd_errors != '1) begin
         cmd_errors <= cmd_errors + 1'b1;
       end
     end

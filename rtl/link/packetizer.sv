@@ -1,5 +1,5 @@
 // Uplink packets (payload, before COBS framing), big-endian fields:
-//   SPIKE: 01 ch ts[31:0] peak[15:0] pos[15:0] width
+//   SPIKE: 01 ch ts[31:0] peak[15:0] pos[15:0] width unit
 //   LFP:   02 seq[15:0] N x lfp[15:0]
 //   SBP:   03 seq[15:0] N x sbp[15:0]
 //   ACK:   04 addr data                  (a downlink register write was applied)
@@ -15,7 +15,10 @@ module packetizer #(
 
   input logic fifo_empty,
   output logic fifo_rd,
-  input logic [79:0] fifo_dout, // {ts[31:0], ch[7:0], peak, pos, width[7:0]}, valid the clock after fifo_rd
+  input logic [79:0] fifo_dout, // {ts[31:0], ch[7:0], peak, pos, width}, valid the clock after fifo_rd
+  output logic sort_start, // the event in fifo_dout goes to the sorter ...
+  input logic sort_done, // ... which answers with its unit
+  input logic [7:0] sort_unit,
 
   input logic lfp_done,
   input logic [15:0] lfp_seq,
@@ -44,7 +47,7 @@ module packetizer #(
 
 );
 
-  typedef enum logic [2:0] {IDLE, POP, LOAD, SEND, WORD_READ, WORD_LOAD, CRC_LOAD, CRC_SEND} state_t;
+  typedef enum logic [3:0] {IDLE, POP, SORT, LOAD, SEND, WORD_READ, WORD_LOAD, CRC_LOAD, CRC_SEND} state_t;
   typedef enum logic [1:0] {M_SPIKE, M_LFP, M_SBP, M_ACK} mode_t;
 
   state_t state;
@@ -89,7 +92,8 @@ module packetizer #(
     next_state = state;
     case (state)
       IDLE: next_state = (apend || lpend || spend) ? SEND : (!fifo_empty ? POP : IDLE);
-      POP: next_state = LOAD;
+      POP: next_state = SORT;
+      SORT: next_state = sort_done ? LOAD : SORT;
       LOAD: next_state = SEND;
       SEND: next_state = last_byte ? (more_words ? WORD_READ : CRC_LOAD) : SEND;
       WORD_READ: next_state = WORD_LOAD;
@@ -101,6 +105,21 @@ module packetizer #(
   end
 
   assign fifo_rd = state == POP;
+  logic sort_req;
+  assign sort_start = state == SORT && !sort_req;
+  always_ff @(posedge clk) begin
+    if (!rst_n || state != SORT) begin
+      sort_req <= 1'b0;
+    end else begin
+      sort_req <= 1'b1; // start is a single pulse
+    end
+  end
+  logic [7:0] unit_q;
+  always_ff @(posedge clk) begin
+    if (sort_done) begin
+      unit_q <= sort_unit;
+    end
+  end
   assign lfp_raddr = {cur_seq[0], wch[CH_W-1:0]};
   assign sbp_raddr = {cur_seq[0], wch[CH_W-1:0]};
   assign m_valid = state == SEND || state == CRC_SEND;
@@ -138,9 +157,9 @@ module packetizer #(
           wch <= '0;
         end
       end
-      LOAD: begin // 01 ch ts peak pos width
-        sh <= {8'h01, fifo_dout[47:40], fifo_dout[79:48], fifo_dout[39:0], 8'h00};
-        nbytes <= 4'd11;
+      LOAD: begin // 01 ch ts peak pos width unit
+        sh <= {8'h01, fifo_dout[47:40], fifo_dout[79:48], fifo_dout[39:0], unit_q};
+        nbytes <= 4'd12;
         mode <= M_SPIKE;
       end
       SEND, CRC_SEND: begin

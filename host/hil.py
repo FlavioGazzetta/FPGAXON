@@ -22,7 +22,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
-from fpgaxon_sim import dsp_ref, packets  # noqa: E402
+from fpgaxon_sim import dsp_ref, packets, sorting  # noqa: E402
 from fpgaxon_sim.config import ChipConfig  # noqa: E402
 
 CTRL_REPLAY = 0x1F  # CAR, LFP, SBP, spikes, replay
@@ -46,6 +46,7 @@ def downlink(codes):
 
 def compare(codes, data, chip, expect_acks):
     ref_ev, ref_lfp, dbg = dsp_ref.run(codes, chip)
+    ref_ev = np.concatenate([ref_ev, sorting.assign(ref_ev, {})[:, None]], 1)   # no centroids loaded
     ev, lfp, sbp, st = packets.parse(data, chip.n_ch)
     ok = (np.array_equal(ref_ev, ev) and set(ref_lfp) == set(lfp) and set(dbg["sbp"]) == set(sbp)
           and all(np.array_equal(ref_lfp[k], lfp[k]) for k in ref_lfp)
