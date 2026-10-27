@@ -85,6 +85,12 @@ def fresh_scene(name="FPGAXON"):
     return sc
 
 
+# halo colour per unit the on-chip sorter assigns (rtl/dsp/sorter.sv), FF = unsorted
+UNSORTED = 0xFF
+UNIT_COLOURS = [(0.1, 0.85, 1.0), (1.0, 0.2, 0.8), (0.4, 1.0, 0.2), (1.0, 0.9, 0.15)]
+UNSORTED_COLOUR = (1.0, 0.55, 0.1)
+
+
 def collection(name, parent=None):
     c = bpy.data.collections.new(name)
     (parent or bpy.context.scene.collection).children.link(c)
@@ -886,12 +892,19 @@ def array_and_tissue(P, n, data, coll, tissue_coll, mats):
         tip = primitive("cyl", coll, f"tip_ch{ch:02d}", mats["platinum"], r=0.012, r2=0.001, h=0.05, seg=20,
                         loc=(x, y, -L + 0.025))
         tip.parent = root
-        # detection halo: scaled up from zero whenever the chip reports a spike on this channel
-        halo = primitive("sphere", coll, f"detect_ch{ch:02d}", mats["halo"], r=0.1, sub=3,
-                         loc=(x, y, -L + 0.02))
-        halo.parent = root
-        halo.scale = (0.0, 0.0, 0.0)
-        sites.append(halo)
+        # detection halos: one per sorted unit seen on this channel (colour = unit id the chip
+        # assigned), scaled up from zero whenever the chip reports a spike of that unit
+        ev = data["chip_events"]
+        seen = sorted({u for c, u in zip(ev["ch"], ev.get("unit", [UNSORTED] * len(ev["ch"]))) if c == ch})
+        halos = {}
+        for u in seen:
+            halo = primitive("sphere", coll, f"detect_ch{ch:02d}_u{u if u != UNSORTED else 'x'}",
+                             mats["halo"][u if u < len(UNIT_COLOURS) else -1], r=0.1, sub=3,
+                             loc=(x, y, -L + 0.02))
+            halo.parent = root
+            halo.scale = (0.0, 0.0, 0.0)
+            halos[u] = halo
+        sites.append(halos)
 
     # cortical block: one translucent slab per layer, so layer boundaries show as a tint change
     W = span + 1.2
@@ -1013,8 +1026,9 @@ def main(argv=None):
         label=material("label", (1, 1, 1), emission=(1, 1, 1), strength=1.5),
         pyr=glow_material("pyramidal", (0.08, 0.12, 0.25), (0.35, 0.75, 1.0), k=12.0),
         inter=glow_material("interneuron", (0.25, 0.06, 0.08), (1.0, 0.35, 0.3), k=12.0),
-        halo=material("detection_halo", (1.0, 0.55, 0.1), emission=(1.0, 0.55, 0.1), strength=12.0,
-                      alpha=0.7),
+        halo=[material(f"halo_{n}", c, emission=c, strength=12.0, alpha=0.7)
+              for n, c in zip(("unit0", "unit1", "unit2", "unit3", "unsorted"),
+                              UNIT_COLOURS + [UNSORTED_COLOUR])],
         dendrite=material("dendrite", (0.45, 0.6, 0.85), rough=0.5, alpha=0.22),
         vessel=material("blood_vessel", (0.55, 0.05, 0.06), rough=0.35, alpha=0.85, subsurface=0.2),
         skull=material("bone", (0.90, 0.86, 0.76), rough=0.55, subsurface=0.05),
@@ -1118,11 +1132,13 @@ def main(argv=None):
     for i, o in enumerate(neurons):
         animate_glow(o, per_neuron.get(i, []), n_frames)
     per_ch = {}
-    for t, ch in zip(data["chip_events"]["t"], data["chip_events"]["ch"]):
-        per_ch.setdefault(ch, []).append(to_frame(t))
-    for ch, o in enumerate(sites):
-        animate_glow(o, per_ch.get(ch, []), n_frames, tau=3.0,
-                     paths=(("scale", 0), ("scale", 1), ("scale", 2)))
+    ev = data["chip_events"]
+    for t, ch, u in zip(ev["t"], ev["ch"], ev.get("unit", [UNSORTED] * len(ev["t"]))):
+        per_ch.setdefault((ch, u), []).append(to_frame(t))
+    for ch, halos in enumerate(sites):
+        for u, o in halos.items():
+            animate_glow(o, per_ch.get((ch, u), []), n_frames, tau=3.0,
+                         paths=(("scale", 0), ("scale", 1), ("scale", 2)))
     ev_frames = [int(f) for fs_ in per_ch.values() for f in fs_]
     hist = [0] * (n_frames + 1)
     for f in ev_frames:

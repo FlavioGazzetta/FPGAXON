@@ -302,4 +302,4 @@ def onchip_sorting(events, ext, chip):
     return dict(purity=float(sorting.purity(test[:, 1], units, lab)),
                 purity_unsorted=float(sorting.purity(test[:, 1], unsorted, lab)),
                 n_centroids=int(sum(len(v) for v in cents.values())),
-                sorted_frac=float((units != sorting.UNSORTED).mean()))
+                sorted_frac=float((units != sorting.UNSORTED).mean()), centroids=cents)

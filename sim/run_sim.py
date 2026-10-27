@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fpgaxon_sim import afe, dsp_ref, evaluate, network, packets, power, task as task_mod  # noqa: E402
-from fpgaxon_sim import extracellular  # noqa: E402
+from fpgaxon_sim import extracellular, sorting  # noqa: E402
 from fpgaxon_sim.config import ChipConfig, SimConfig, to_dict  # noqa: E402
 
 
@@ -89,6 +89,7 @@ def main():
     feats = evaluate.feature_stats(events, ext, pop["exc"], chip)
     summary["waveform_features"] = feats
     srt = evaluate.onchip_sorting(events, ext, chip)
+    cents = srt.pop("centroids")
     summary["onchip_sorting"] = srt
     pw = power.budget(n_ch=chip.n_ch, fs=chip.fs, f_hi_khz=sim.afe_fh_hz / 1000, uplink_bps=up_bps)
     summary["power"] = {k: v for k, v in pw.items() if k != "rows"}
@@ -109,7 +110,7 @@ def main():
              sbp_fs=chip.fs / chip.sbp_dec, **km)
 
     export_blender(os.path.join(out, "blender_data.json"), pop, st, sn, events, tk, sim, chip,
-                   ext["amp"], args.anim_seconds)
+                   ext["amp"], args.anim_seconds, sorting.assign(events, cents))
 
     print()
     print("ch  thr[uV]  units  sens   FP[Hz]  events[Hz]")
@@ -140,9 +141,10 @@ def main():
         log("plots written to out/plots/")
 
 
-def export_blender(path, pop, st, sn, events, tk, sim, chip, amp, anim_s):
+def export_blender(path, pop, st, sn, events, tk, sim, chip, amp, anim_s, units):
     m = st < anim_s
-    e = events[events[:, 0] < anim_s * chip.fs]
+    sel = events[:, 0] < anim_s * chip.fs
+    e, u = events[sel], units[sel]
     dt = tk["t"][1] - tk["t"][0]
     step = int(round(1 / 60 / dt))
     data = dict(
@@ -156,7 +158,7 @@ def export_blender(path, pop, st, sn, events, tk, sim, chip, amp, anim_s):
         anim_seconds=anim_s,
         spikes=dict(t=st[m].round(5).tolist(), n=sn[m].astype(int).tolist()),
         chip_events=dict(t=(e[:, 0] / chip.fs).round(5).tolist(), ch=e[:, 1].astype(int).tolist(),
-                         peak=e[:, 2].astype(int).tolist()),
+                         peak=e[:, 2].astype(int).tolist(), unit=u.astype(int).tolist()),
         hand=dict(fps=60, vel=tk["vel"][::step][: int(anim_s * 60)].round(4).tolist()),
     )
     with open(path, "w") as f:
