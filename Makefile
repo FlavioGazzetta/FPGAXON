@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort formal check32 synth32 top32 test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal crossday check32 synth32 top32 test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -47,6 +47,10 @@ uart:
 cmd:
 	$(call vbuild,tb_cmd,tb/tb_cmd.sv rtl/link/uart_rx.sv rtl/link/cmd_dec.sv)
 	$(OUT)/obj_tb_cmd/tb_cmd
+
+# decoder stability across days (drifted tuning, array moved 15 um) -> out/cross_day.json
+crossday:
+	$(PY) sim/cross_day.py --out $(OUT)/cross_day.json
 
 # formal proofs (SymbiYosys): COBS encoder round trip, FIFO against a reference queue
 formal:

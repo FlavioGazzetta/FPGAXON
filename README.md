@@ -48,6 +48,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure; full chip through its UART pins (replay) bit-exact on 6,000 frames |
 | Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
 | 32 channels (4 x 8 array, `make check32`, `make top32`, `make synth32`) | core and board top bit-exact; Kalman R² 0.71 / 0.87 from SBP; fits the iCE40 with the PLL at 24 MHz |
+| Next-day stability (`make crossday`: preferred directions drift 20°, array moves 15 µm) | SBP decoder from day 1, only re-normalised: R² 0.71 / 0.72 (retrained: 0.68 / 0.74); threshold crossings drop to 0.23 / 0.18 (retrained: 0.28 / 0.36) |
 | Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
 | Power budget | about 22 mW (AFE 7.6, FPGA ~2, BLE ~9.5, losses) → +0.65 °C, under the 1 °C limit; a coin cell lasts only 2–3 h, so inductive power is needed |
 | Formal verification | COBS encoder round trip and FIFO proven for all time (SymbiYosys, ABC PDR) |

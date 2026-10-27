@@ -163,7 +163,10 @@ def synthesize(pop, spikes_t, spikes_n, beta, task, cfg, fs, rng):
     n_ch = len(pop["sites"])
     n = int(round(cfg.duration_s * fs))
     sites = pop["sites"]
-    a0 = cfg.amp0_uv * np.exp(cfg.amp0_sigma * rng.standard_normal(len(pop["pos"])))
+    if "a0" in pop:                    # per-cell amplitude is a property of the cell (cross-day runs)
+        a0 = pop["a0"].copy()
+    else:
+        a0 = cfg.amp0_uv * np.exp(cfg.amp0_sigma * rng.standard_normal(len(pop["pos"])))
     a0 *= (1.0 - cfg.amp_decline_per_month) ** cfg.implant_months
     amp = amplitude_matrix(pop["pos"], sites, cfg, a0)
     n_neur = len(pop["pos"])
@@ -180,7 +183,7 @@ def synthesize(pop, spikes_t, spikes_n, beta, task, cfg, fs, rng):
     disp = micromotion(t_mm, cfg, rng)
     d_spk = disp[np.minimum((spk_t * 1e3).astype(int), len(t_mm) - 1)]
 
-    base_j = rng.uniform(0.85, 1.15, n_neur)        # per-cell waveform scale
+    base_j = pop["wave_j"] if "wave_j" in pop else rng.uniform(0.85, 1.15, n_neur)   # per-cell waveform scale
     fast = ~pop["exc"]
     spikes_uv = np.zeros((n_ch, n))
     offs = np.arange(tlen)

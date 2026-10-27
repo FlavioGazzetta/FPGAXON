@@ -165,6 +165,17 @@ The radio is the largest consumer. Sending LFP only on demand, and a narrower AF
 
 All testbenches run on Verilator (`--binary --timing`). `make lint` lints the full design with Verilator and checks that Yosys parses it.
 
+## Decoder stability across days (`sim/cross_day.py`)
+
+The same cells are recorded on two days. On day 2 the preferred directions have drifted by 20° rms (Perge et al. 2013), the array has moved 15 µm, and amplitudes have changed by 10%. The day-1 Kalman decoder is applied to day 2 three ways: unchanged, re-normalised, and retrained. Re-normalising means resetting the features' mean and scale from day-2 neural data alone, with no movement data needed. Retraining uses movement data from day 2.
+
+| R² (vx / vy) on day 2 | day-1 decoder | re-normalised | retrained on day 2 |
+|---|---|---|---|
+| Spike-band power | 0.61 / 0.71 | 0.71 / 0.72 | 0.68 / 0.74 |
+| Threshold crossings | 0.13 / 0.16 | 0.23 / 0.18 | 0.28 / 0.36 |
+
+The SBP decoder survives the drift once re-normalised, which the implant can do unsupervised. Threshold crossings need retraining with fresh movement data. This matches the stability Nason et al. (2020) report for SBP, and it is another reason the chip sends SBP.
+
 ## Model assumptions and limitations
 
 - Amplitude falls as `A0 / (1 + (r/35 µm)^2)`, with A0 lognormal per cell. This is a point-source simplification: Pettersen & Einevoll (2008) report a steeper fall-off far from the soma.
@@ -173,4 +184,4 @@ All testbenches run on Verilator (`--binary --timing`). `make lint` lints the fu
 - The distant population is modelled as shells of Poisson sources, not as simulated neurons. Neighbouring channels do not share distant sources, so CAR here only removes the explicitly common noise.
 - The false-event metric counts every crossing not caused by a nearby simulated unit as false. Some of those are real spikes of distant cells.
 - Decoding uses 16 channels. Real decoders use about 100, and Carmena (2003) found more than 30 neurons are needed for good predictions, so these R² values are a lower bound for the approach.
-- Chronic effects are limited to a uniform amplitude decline (`--months`, 2.4% per month, Chestek 2011) and dead electrodes (`--dead`). There is no tuning drift between days and no gliosis-specific change of waveform or impedance.
+- Day-to-day drift is modelled once (`sim/cross_day.py`): PD rotation, a rigid array shift and an amplitude change. Chronic effects are limited to a uniform amplitude decline (`--months`, 2.4% per month, Chestek 2011) and dead electrodes (`--dead`). There is no tuning drift between days and no gliosis-specific change of waveform or impedance.
