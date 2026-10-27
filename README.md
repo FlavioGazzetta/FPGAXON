@@ -51,7 +51,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | Next-day stability (`make crossday`: preferred directions drift 20°, array moves 15 µm) | SBP decoder from day 1, only re-normalised: R² 0.71 / 0.72 (retrained: 0.68 / 0.74); threshold crossings drop to 0.23 / 0.18 (retrained: 0.28 / 0.36) |
 | Aged implant (`--months 24`, Chestek 2011 decline) | R² 0.44 / 0.66; with 3 dead electrodes (`--dead 3,7,11`) 0.34 / 0.57 |
 | Power budget | about 22 mW (AFE 7.6, FPGA ~2, BLE ~9.5, losses) → +0.65 °C, under the 1 °C limit; a coin cell lasts only 2–3 h, so inductive power is needed |
-| Formal verification | COBS encoder round trip and FIFO proven for all time (SymbiYosys, ABC PDR) |
+| Formal verification | proven for all time (SymbiYosys, ABC PDR): COBS encoder round trip, FIFO, and that no corrupted downlink frame can change the configuration |
 | Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
 
 With 16 channels, threshold crossings alone decode poorly (R² ≈ 0.0 / 0.2), while spike-band power, which also captures the many small distant units, decodes well. This matches Nason et al. (2020) and is why the chip sends SBP.

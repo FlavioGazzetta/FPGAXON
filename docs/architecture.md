@@ -162,6 +162,7 @@ The radio is the largest consumer. Sending LFP only on demand, and a narrower AF
 7. Formal proofs (`make formal`, SymbiYosys with ABC PDR), unbounded:
    - `cobs_enc`: for any packet stream of 1–6 bytes and any backpressure, the output decodes back to exactly the input, and `00` appears only as the delimiter. A cover trace shows the property is not vacuous.
    - `sync_fifo`: against a reference queue model, data comes out in order and unchanged, empty and full are exact, and pushes into a full FIFO are dropped.
+   - `cmd_dec`, safety of the downlink: for any byte stream, a configuration register changes, a centroid is written, or an ACK is raised only right after a well-formed COBS frame that decodes to the right command with a correct CRC, and the new value is the frame's value. The harness decodes independently, with its own COBS decoder and the CRC residue test, and a cover trace shows a valid write is reachable. So no corrupted, truncated or forged frame can reconfigure the implant.
 
 All testbenches run on Verilator (`--binary --timing`). `make lint` lints the full design with Verilator and checks that Yosys parses it.
 

@@ -52,9 +52,11 @@ cmd:
 crossday:
 	$(PY) sim/cross_day.py --out $(OUT)/cross_day.json
 
-# formal proofs (SymbiYosys): COBS encoder round trip, FIFO against a reference queue
+# formal proofs (SymbiYosys): COBS encoder round trip, FIFO against a reference queue,
+# downlink safety (no corrupted frame can change the configuration)
 formal:
-	cd formal && sby -f cobs.sby prove && sby -f cobs.sby cover && sby -f fifo.sby
+	cd formal && sby -f cobs.sby prove && sby -f cobs.sby cover && sby -f fifo.sby \
+	  && sby -f cmd.sby cover && sby -f cmd.sby prove
 
 # on-chip spike sorting: learn centroids, load them over the downlink, check the sorted stream
 sort: rtl
@@ -122,4 +124,4 @@ anim: $(OUT)/samples.hex
 	$(PY) -c "import glob; from PIL import Image; f=[Image.open(p).convert('RGB').resize((480,270), Image.LANCZOS).quantize(64, dither=Image.Dither.NONE) for p in sorted(glob.glob('$(OUT)/renders/array_anim/*.png'))[::2]]; f[0].save('docs/images/array_anim.gif', save_all=True, append_images=f[1:], duration=160, loop=0, optimize=True)"
 
 clean:
-	rm -rf $(OUT) $(BUILD) formal/cobs_prove formal/cobs_cover formal/fifo_prove
+	rm -rf $(OUT) $(BUILD) formal/cobs_prove formal/cobs_cover formal/fifo_prove formal/cmd_prove formal/cmd_cover

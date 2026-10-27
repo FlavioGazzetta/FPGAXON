@@ -10,3 +10,4 @@ formal/*_cover/
 formal/*_bmc/
 formal/cobs/
 formal/fifo/
+formal/cmd/
