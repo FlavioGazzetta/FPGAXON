@@ -1,15 +1,3 @@
-// On-chip spike sorting by nearest centroid (bit-exact model: sim/fpgaxon_sim/sorting.py).
-//
-// Each channel has K = 4 centroid slots {valid, peak, pos, width}, loaded by the
-// host over the downlink after it has clustered a short recording. A spike gets
-//   unit = argmin_k |peak - c.peak| + |pos - c.pos| + 16 |width - c.width|
-// over the valid slots (lowest index on ties), or FF if none is valid. L1 distance:
-// adders only, no multiplier.
-//
-// The sorter sits after the event FIFO, where events leave at the uplink's pace
-// (one per 150+ clocks), so it can take 3 clocks per slot: read, absolute
-// differences (registered), sum and compare. Start with the event fields stable;
-// done pulses with the unit 12 clocks later.
 module sorter #(
   parameter int N_CH = 16,
   parameter int CH_W = 4

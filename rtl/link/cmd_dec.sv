@@ -1,27 +1,3 @@
-// Downlink command decoder and configuration registers.
-//
-// Commands use the same framing as the uplink: payload + CRC-16/CCITT-FALSE,
-// COBS encoded, terminated by 00. Payloads:
-//   10 addr data                 register write
-//   20 N x sample[15:0]          one frame of ADC samples for replay (ctrl bit 4):
-//                                hardware-in-the-loop testing without a front end
-//   30 ch slot pk[15:0] pos[15:0] width valid
-//                                load a spike-sorting centroid (rtl/dsp/sorter.sv)
-// A frame with a bad CRC, a COBS error or an unknown layout is ignored (counted
-// in cmd_errors), so a corrupted command can never change the configuration.
-// Every accepted write raises ack_req with the register and its new value; the
-// packetizer answers with an ACK packet (04 addr data). A sample frame is only
-// released (m_valid, channels 0..N-1 in order) once its CRC has been checked;
-// payload bytes go to a double-buffered RAM so the next frame can arrive meanwhile.
-//
-// Registers (reset values keep the chip in its default configuration):
-//   00 thr_mult        threshold = thr_mult/16 x median|hp|        107 (4.5 sigma)
-//   01 ctrl            bit0 CAR, bit1 LFP, bit2 SBP, bit3 spikes,  0F
-//                      bit4 replay (samples from the downlink)
-//   02.. ch_mask       spike events per channel, one byte per 8     FF..
-//                      channels (02 = ch 0..7, 03 = ch 8..15, ...)
-//   10 zcheck          bit7 start an electrode impedance sweep,     00
-//                      bits 2:0 {pol, scale} (rtl/dsp/zmeas.sv)
 module cmd_dec #(
   parameter int N_CH = 16,
   parameter int CH_W = 4,
@@ -94,8 +70,6 @@ module cmd_dec #(
     crc_step = x;
   endfunction
 
-  // COBS decode: data bytes pass through; when a new code byte arrives, the block
-  // before it ended in an implied 00 (unless its code was FF)
   logic push;
   logic [7:0] push_d;
 
@@ -160,7 +134,6 @@ module cmd_dec #(
     end
   end
 
-  // a frame ends: CRC over all but the last two bytes must equal them
   logic intact;
   logic good;
   logic good_smp;
@@ -181,8 +154,6 @@ module cmd_dec #(
     end
   end
   assign good_smp = intact && len == L_W'(MAX_LEN) && b0 == 8'h20 && replay_en && !rd_busy;
-
-  // replay read-out: bytes 1+2i (high) and 2+2i (low) of the bank just completed
 
   assign rd_busy = rstate != R_IDLE;
   assign raddr = rstate == R_HI ? B_W'(1 + 2*ri) : B_W'(2 + 2*ri);

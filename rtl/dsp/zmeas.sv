@@ -1,15 +1,3 @@
-// Electrode impedance sweep (bit-exact model: sim/fpgaxon_sim/impedance.py).
-//
-// start (a downlink write, cfg = {pol, scale[1:0]}) steps through every channel:
-// the front end switches to impedance frames for that channel (afe_spi_master,
-// z_* outputs), SETTLE samples are discarded while the electrode and filters
-// settle, then MEAS samples are demodulated by a lock-in against the DAC sine:
-//   I = sum x cos(2 pi k / 20),  Q = sum x sin(2 pi k / 20)   (tables x 127)
-// and {chan, I >>> 4, Q >>> 4} is handed to the packetizer (IMPEDANCE packet).
-// Afterwards the test circuit is switched off for one frame and the scan resumes.
-// The two 16 x 8 products map to iCE40 SB_MAC16 DSP blocks (synth_ice40 -dsp);
-// the 36-bit sums stay in logic. The result is read straight from the
-// accumulators while r_valid is high (the packetizer latches it).
 module zmeas #(
   parameter int N_CH = 16,
   parameter int CH_W = 4,
@@ -54,7 +42,6 @@ module zmeas #(
   logic signed [7:0] rc, rs; // reference values for xq
   logic take;
 
-  // round(127 cos(2 pi k / 20)); sin(k) = cos(k - 5)
   function automatic logic [7:0] cos_tab(input logic [4:0] k);
     case (k)
       5'd0: cos_tab = 8'd127;

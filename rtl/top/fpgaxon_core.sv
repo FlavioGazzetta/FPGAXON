@@ -115,7 +115,6 @@ module fpgaxon_core #(
   logic [7:0] imp_ch;
   logic [31:0] imp_i, imp_q;
 
-  // impedance-test samples go to zmeas only, never into the recording path
   assign i_valid = replay_en ? r_valid : (s_valid && !s_z);
   assign i_chan = replay_en ? r_chan : s_chan;
   assign i_data = replay_en ? r_data : s_data;
@@ -149,7 +148,6 @@ module fpgaxon_core #(
   assign spike_strobe = ev_valid;
   assign ev_keep = ev_valid && spk_en && ch_mask[ev_chan];
 
-  // spike sorting on events leaving the FIFO (fifo_dout = {ts, ch[7:0], peak, pos, width})
   sorter #(
     .N_CH(N_CH),
     .CH_W(CH_W)
@@ -167,8 +165,6 @@ module fpgaxon_core #(
     .done(sort_done),
     .unit(sort_unit)
   );
-
-
 
   cmd_dec #(
     .N_CH(N_CH),

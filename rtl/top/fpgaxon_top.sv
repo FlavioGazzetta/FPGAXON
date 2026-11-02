@@ -1,6 +1,3 @@
-// iCEBreaker board top. N_CH = 16 (RHD2216) runs from the 12 MHz oscillator;
-// N_CH = 32 (RHD2132) needs a 32-word SPI scan per 50 us frame and runs from the
-// iCE40 PLL at 24 MHz. The PLL is the only vendor primitive in the design.
 module fpgaxon_top #(
   parameter int N_CH = 16,
   parameter int CH_W = $clog2(N_CH),

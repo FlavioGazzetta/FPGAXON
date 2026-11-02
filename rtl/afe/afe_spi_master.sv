@@ -1,24 +1,3 @@
-// SPI master for an Intan RHD2000-family front end (RHD2216: 16 channels).
-//
-// RHD2000 SPI (datasheet): mode 0, 16-bit words MSB first, CS high between
-// every word (>= 154 ns), and each command's result returns on MISO
-// TWO commands later. Commands:
-//   CONVERT(C) 00 C[5:0] 0000000 H     -> sample of channel C
-//   CALIBRATE  01010101 00000000       -> ADC self-calibration, then 9 dummy commands
-//   WRITE(R,D) 10 R[5:0] D[7:0]        -> returns {FF, D}
-//   READ(R)    11 R[5:0] 00000000      -> returns {00, reg}; regs 40..44 hold "INTAN"
-//
-// After reset: 2 x READ(63), WRITE registers 0..17, wait >= 100 us, CALIBRATE,
-// 9 dummies, READ(40..44) to check the chip ID, then one scan of CONVERT(0..N_CH-1)
-// per frame tick. Results are tagged with the command that produced them, so the
-// two-deep pipeline wraps across frames transparently (ch N-2 and N-1 of one frame
-// arrive in the first two words of the next).
-//
-// Impedance test (rtl/dsp/zmeas.sv drives z_*): while z_en is set, a frame is
-//   WRITE(5, Zcheck ctrl) WRITE(7, chan) WRITE(6, sine[k]) CONVERT(chan)
-// instead of the channel scan: the DAC steps through a 20-entry sine (1 kHz at
-// 20 kS/s), the selected electrode's response is converted one word later and
-// returned with m_z = 1 and its table phase k (sim/fpgaxon_sim/impedance.py).
 module afe_spi_master #(
   parameter int N_CH = 16,
   parameter int CH_W = 4,
@@ -60,7 +39,6 @@ module afe_spi_master #(
   localparam int TICK_W = $clog2(CLKS_PER_FRAME);
   localparam int WAIT_W = $clog2(CAL_WAIT_CLKS + 1);
 
-  // init program: index -> command
   localparam logic [5:0] P_READ63 = 6'd0; // 2 words
   localparam logic [5:0] P_WRITE = 6'd2; // 18 words, registers 0..17
   localparam logic [5:0] P_CAL = 6'd20; // CALIBRATE, preceded by the wait
@@ -120,7 +98,6 @@ module afe_spi_master #(
     endcase
   endfunction
 
-  // round(128 + 127 sin(2 pi k / 20))
   function automatic logic [7:0] dac_sine(input logic [4:0] k);
     case (k)
       5'd0, 5'd10: dac_sine = 8'd128;
@@ -162,7 +139,6 @@ module afe_spi_master #(
     end
   end
 
-  // what to send next
   always_comb begin
     cmd = 16'hFF00; // READ(63)
     if (run && zf) begin
@@ -183,8 +159,6 @@ module afe_spi_master #(
     end
   end
 
-  // transaction scheduling: back to back during init (with the calibration wait),
-  // one burst of N_CH CONVERTs per frame tick when running
   always_comb begin
     start = 1'b0;
     if (state == IDLE) begin
@@ -244,7 +218,6 @@ module afe_spi_master #(
     end
   end
 
-  // sequencer: advances on each finished transaction
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       run <= 1'b0;
@@ -292,7 +265,6 @@ module afe_spi_master #(
     end
   end
 
-  // result tagging: the word just received belongs to the command two transactions back
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       kind0 <= K_NONE;
@@ -303,7 +275,6 @@ module afe_spi_master #(
       kind1 <= kind0;
       arg1 <= arg0;
       ph1 <= ph0;
-      // the dummies after CALIBRATE return nothing useful, impedance-frame WRITEs neither
       if (run) begin
         kind0 <= !zf ? K_CONV : (zw == 2'd3 ? K_ZCONV : K_NONE);
       end else begin

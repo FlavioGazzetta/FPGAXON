@@ -1,10 +1,3 @@
-// Streaming COBS encoder (Cheshire & Baker 1999): removes every 00 byte from a
-// packet and terminates it with a single 00 delimiter, so a receiver that loses
-// bytes (radio dropouts) resynchronises at the next 00.
-// Packets are given with s_last on their final byte. Runs of non-zero bytes are
-// buffered (sync-read RAM), then sent as {code = run+1, run bytes}.
-// Limitation: a run of non-zero bytes must be shorter than BUF_DEPTH (and than 254,
-// which would need an extra code byte); the uplink packets are at most 37 bytes.
 module cobs_enc #(
   parameter int BUF_DEPTH = 64
 )(

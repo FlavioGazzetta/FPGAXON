@@ -1,11 +1,3 @@
-// Uplink packets (payload, before COBS framing), big-endian fields:
-//   SPIKE: 01 ch ts[31:0] peak[15:0] pos[15:0] width unit
-//   LFP:   02 seq[15:0] N x lfp[15:0]
-//   SBP:   03 seq[15:0] N x sbp[15:0]
-//   ACK:   04 addr data                  (a downlink register write was applied)
-//   IMP:   05 ch I[31:0] Q[31:0]         (electrode impedance lock-in, rtl/dsp/zmeas.sv)
-// each followed by CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) of the payload.
-// m_last marks the final CRC byte, so cobs_enc can close the frame.
 module packetizer #(
   parameter int N_CH = 16,
   parameter int CH_W = 4
@@ -134,7 +126,6 @@ module packetizer #(
   assign m_data = sh[95:88];
   assign m_last = state == CRC_SEND && nbytes == 4'd1;
 
-  // CRC-16/CCITT-FALSE, one byte per clock
   always_comb begin
     crc_n = crc ^ {m_data, 8'h00};
     for (int i = 0; i < 8; i++) begin

@@ -1,11 +1,3 @@
-// Common-average reference (Ludwig et al. 2009): subtract the mean of all
-// channels of a frame from each of its samples, which removes noise and motion
-// artifacts that are common to the array (reference electrode, EMG, cable movement).
-//
-// A frame is collected in one bank while the previous frame is read out of the
-// other, so the output is one frame late (timestamps are unaffected because the
-// DSP counts the frames it processes). N_CH must be a power of two: the mean is
-// a shift. With en = 0 samples pass through unchanged (same latency).
 module car #(
   parameter int N_CH = 16,
   parameter int CH_W = 4
@@ -47,7 +39,6 @@ module car #(
   logic frame_in;
   logic can_read;
 
-  // the last channel of a frame waits until the previous frame has been read out
   assign s_ready = !(busy && s_chan == CH_W'(N_CH-1));
   assign in_xfer = s_valid && s_ready;
   assign frame_in = in_xfer && s_chan == CH_W'(N_CH-1);

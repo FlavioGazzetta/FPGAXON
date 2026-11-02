@@ -224,7 +224,6 @@ module spike_dsp #(
     end
   end
 
-  // CMP stage: all comparisons are registered here, DETECT only selects and adds
   assign ahp_c = hp_r[X_W-1] ? 17'(-$signed({hp_r[X_W-1], hp_r})) : {1'b0, hp_r};
 
   always_ff @(posedge clk) begin
@@ -240,11 +239,9 @@ module spike_dsp #(
   assign lt_pk = lt_pk_c;
   assign gt_mx = gt_mx_c;
 
-  // median tracker: step towards |hp| by a fraction of the estimate -> converges to median |hp|
   assign step = (nm >> K_N) == '0 ? NM_W'(1) : nm >> K_N;
   assign nmn = up ? nm + step : nm - ((step > nm) ? nm : step);
 
-  // spike-band power: sum of |hp| over the bin
   assign sbn = sb + SB_W'(ahp);
   assign sb_sh = sbn[SB_W-1:SBP_SH];
   assign sbp = (sb_sh > (SB_W-SBP_SH)'(16'hFFFF)) ? 16'hFFFF : sb_sh[15:0];
@@ -257,7 +254,6 @@ module spike_dsp #(
   assign pk_n = !idle ? (lt_pk ? hp_r : pk) : (trig ? hp_r : pk);
   assign cnt_n = !idle ? cnt - 1'b1 : (trig ? WIN_C : '0);
 
-  // waveform features: a new minimum restarts the search for the positive peak after it
   assign k = K_W'(WIN + 1 - int'(cnt));
   assign newmin = !idle && lt_pk;
   assign newmax = !idle && !newmin && gt_mx;
