@@ -26,7 +26,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
-from fpgaxon_sim import packets  # noqa: E402
+from fpgaxon_sim import impedance, packets  # noqa: E402
 
 
 class StreamParser:
@@ -76,6 +76,9 @@ class StreamParser:
                 self.stats["spikes"] += 1
             elif t == packets.T_ACK and len(body) == 3:
                 out.append(("ack", body[1], body[2]))
+            elif t == packets.T_IMP and len(body) == 10:
+                out.append(("imp", body[1], int.from_bytes(body[2:6], "big", signed=True),
+                            int.from_bytes(body[6:10], "big", signed=True)))
             elif t in (packets.T_LFP, packets.T_SBP) and len(body) == 3 + 2 * self.n_ch:
                 seq = int.from_bytes(body[1:3], "big")
                 kind = "lfp" if t == packets.T_LFP else "sbp"
@@ -136,6 +139,8 @@ def config_frames(sets):
             out.append(packets.write_command(packets.REG_THR, v))
         elif k == "ctrl":
             out.append(packets.write_command(packets.REG_CTRL, v))
+        elif k == "zcheck":               # zcheck=1: impedance sweep with Cs 1 pF (0: 0.1, 3: 10)
+            out.append(packets.zcheck_command(v))
         elif k == "mask":
             out += [packets.write_command(packets.REG_MASK_LO, v & 255),
                     packets.write_command(packets.REG_MASK_HI, v >> 8)]
@@ -179,13 +184,14 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="REG=VALUE",
-                    help="thr, ctrl or mask; needs --serial")
+                    help="thr, ctrl, mask or zcheck; needs --serial")
     args = ap.parse_args()
 
     rng = np.random.default_rng(args.seed)
     parser = StreamParser(args.n_ch)
     kal = OnlineKalman(args.decoder) if args.decoder and os.path.exists(args.decoder) else None
     n_hit = 0
+    zscale = 1
     for chunk in read_source(args):
         if args.corrupt > 0 and chunk:
             b = bytearray(chunk)
@@ -197,6 +203,11 @@ def main():
         for pkt in parser.feed(chunk):
             if pkt[0] == "ack":
                 print(f"\nchip acknowledged register {pkt[1]:02x} = {pkt[2]:02x}")
+                if pkt[1] == packets.REG_ZCHECK:
+                    zscale = pkt[2] & 3
+            if pkt[0] == "imp":
+                z = impedance.to_ohms(pkt[2], pkt[3], zscale, impedance.calibrate(zscale))
+                print(f"\nelectrode {pkt[1]:2d}: |Z| = {abs(z) / 1e3:.0f} kOhm at 1 kHz, {np.angle(z, deg=True):.0f} deg")
             if kal is not None and pkt[0] == "sbp":
                 v = kal.add_sbp(pkt[2])
                 if v is not None and args.serial and not args.quiet:

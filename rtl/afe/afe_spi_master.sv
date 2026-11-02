@@ -13,6 +13,12 @@
 // per frame tick. Results are tagged with the command that produced them, so the
 // two-deep pipeline wraps across frames transparently (ch N-2 and N-1 of one frame
 // arrive in the first two words of the next).
+//
+// Impedance test (rtl/dsp/zmeas.sv drives z_*): while z_en is set, a frame is
+//   WRITE(5, Zcheck ctrl) WRITE(7, chan) WRITE(6, sine[k]) CONVERT(chan)
+// instead of the channel scan: the DAC steps through a 20-entry sine (1 kHz at
+// 20 kS/s), the selected electrode's response is converted one word later and
+// returned with m_z = 1 and its table phase k (sim/fpgaxon_sim/impedance.py).
 module afe_spi_master #(
   parameter int N_CH = 16,
   parameter int CH_W = 4,
@@ -39,7 +45,15 @@ module afe_spi_master #(
 
   output logic init_done,
   output logic id_ok, // registers 40..44 read back as "INTAN"
-  output logic [7:0] chip_id // register 63: 1 = RHD2132, 2 = RHD2216, 4 = RHD2164
+  output logic [7:0] chip_id, // register 63: 1 = RHD2132, 2 = RHD2216, 4 = RHD2164
+
+  input logic z_en, // impedance frames instead of the scan
+  input logic z_on, // DAC power + Zcheck en (0: switch the test circuit off)
+  input logic [CH_W-1:0] z_chan,
+  input logic [1:0] z_scale, // series capacitor: 00 0.1 pF, 01 1 pF, 11 10 pF
+  input logic z_pol, // RHD2216: 0 = in+, 1 = in-
+  output logic m_z, // sample is an impedance-test conversion ...
+  output logic [4:0] m_ph // ... taken after DAC table entry m_ph
 
 );
 
@@ -55,7 +69,7 @@ module afe_spi_master #(
   localparam logic [5:0] P_END = 6'd35;
 
   typedef enum logic [2:0] {IDLE, CS_LOW, SHIFT, FINISH, GAP} xfer_t;
-  typedef enum logic [1:0] {K_NONE, K_CONV, K_READ} kind_t;
+  typedef enum logic [1:0] {K_NONE, K_CONV, K_READ, K_ZCONV} kind_t;
 
   xfer_t state;
   logic [TICK_W-1:0] tick_cnt;
@@ -76,6 +90,14 @@ module afe_spi_master #(
   kind_t kind0, kind1; // tags of the last two commands (1 = two commands ago)
   logic [5:0] arg0, arg1;
   logic [4:0] id_good; // one bit per "INTAN" character
+  logic zf; // this frame is an impedance frame
+  logic zon_q;
+  logic [CH_W-1:0] zch_q;
+  logic [1:0] zscale_q;
+  logic zpol_q;
+  logic [1:0] zw; // word within an impedance frame
+  logic [4:0] zph; // DAC table phase
+  logic [4:0] ph0, ph1;
   logic [7:0] reg_data;
 
   function automatic logic [7:0] init_reg(input logic [4:0] r);
@@ -95,6 +117,23 @@ module afe_spi_master #(
       5'd12: init_reg = 8'h2C; // lower cutoff 1.0 Hz
       5'd13: init_reg = 8'h86;
       default: init_reg = 8'hFF; // 14..17: amplifiers powered
+    endcase
+  endfunction
+
+  // round(128 + 127 sin(2 pi k / 20))
+  function automatic logic [7:0] dac_sine(input logic [4:0] k);
+    case (k)
+      5'd0, 5'd10: dac_sine = 8'd128;
+      5'd1, 5'd9: dac_sine = 8'd167;
+      5'd2, 5'd8: dac_sine = 8'd203;
+      5'd3, 5'd7: dac_sine = 8'd231;
+      5'd4, 5'd6: dac_sine = 8'd249;
+      5'd5: dac_sine = 8'd255;
+      5'd11, 5'd19: dac_sine = 8'd89;
+      5'd12, 5'd18: dac_sine = 8'd53;
+      5'd13, 5'd17: dac_sine = 8'd25;
+      5'd14, 5'd16: dac_sine = 8'd7;
+      default: dac_sine = 8'd1; // 15
     endcase
   endfunction
 
@@ -126,7 +165,14 @@ module afe_spi_master #(
   // what to send next
   always_comb begin
     cmd = 16'hFF00; // READ(63)
-    if (run) begin
+    if (run && zf) begin
+      case (zw)
+        2'd0: cmd = {2'b10, 6'd5, zon_q ? {2'b01, 1'b0, zscale_q, 1'b0, zpol_q, 1'b1} : 8'h00}; // off: register 5 back to 00
+        2'd1: cmd = {2'b10, 6'd7, 8'(zch_q)};
+        2'd2: cmd = {2'b10, 6'd6, dac_sine(zph)};
+        default: cmd = {2'b00, 6'(zch_q), 8'h00};
+      endcase
+    end else if (run) begin
       cmd = {2'b00, 6'(ch), 8'h00}; // CONVERT(ch), H = 0
     end else if (pc >= P_WRITE && pc < P_CAL) begin
       cmd = {2'b10, (pc - P_WRITE), init_reg(5'(pc - P_WRITE))};
@@ -206,12 +252,24 @@ module afe_spi_master #(
       ch <= '0;
       scanning <= 1'b0;
       wait_cnt <= WAIT_W'(CAL_WAIT_CLKS);
+      zf <= 1'b0;
+      zw <= '0;
+      zph <= '0;
     end else begin
       if (!run && pc == P_CAL && wait_cnt != '0) begin
         wait_cnt <= wait_cnt - 1'b1;
       end
       if (run && state == IDLE && tick) begin
         scanning <= 1'b1;
+        zf <= z_en; // the test settings are taken once per frame
+        zon_q <= z_on;
+        zch_q <= z_chan;
+        zscale_q <= z_scale;
+        zpol_q <= z_pol;
+        zw <= '0;
+        if (!z_en) begin
+          zph <= '0;
+        end
       end
       if (state == FINISH) begin
         if (!run) begin
@@ -220,6 +278,12 @@ module afe_spi_master #(
             ch <= '0;
           end
           pc <= pc + 1'b1;
+        end else if (zf) begin
+          zw <= zw + 1'b1;
+          scanning <= zw != 2'd3;
+          if (zw == 2'd3) begin
+            zph <= (zph == 5'd19) ? '0 : zph + 1'b1;
+          end
         end else begin
           ch <= (ch == CH_W'(N_CH-1)) ? '0 : ch + 1'b1;
           scanning <= ch != CH_W'(N_CH-1);
@@ -238,9 +302,15 @@ module afe_spi_master #(
     end else if (state == FINISH) begin
       kind1 <= kind0;
       arg1 <= arg0;
-      // the dummies after CALIBRATE return nothing useful
-      kind0 <= run ? K_CONV : ((cmd[15:14] == 2'b11 && !(pc >= P_DUMMY && pc < P_ID)) ? K_READ : K_NONE);
+      ph1 <= ph0;
+      // the dummies after CALIBRATE return nothing useful, impedance-frame WRITEs neither
+      if (run) begin
+        kind0 <= !zf ? K_CONV : (zw == 2'd3 ? K_ZCONV : K_NONE);
+      end else begin
+        kind0 <= (cmd[15:14] == 2'b11 && !(pc >= P_DUMMY && pc < P_ID)) ? K_READ : K_NONE;
+      end
       arg0 <= cmd[13:8];
+      ph0 <= zph;
     end
   end
 
@@ -270,13 +340,15 @@ module afe_spi_master #(
       if (m_valid && m_ready) begin
         m_valid <= 1'b0;
       end
-      if (state == FINISH && kind1 == K_CONV) begin
+      if (state == FINISH && (kind1 == K_CONV || kind1 == K_ZCONV)) begin
         if (m_valid && !m_ready) begin
           dropped <= (dropped != '1) ? dropped + 1'b1 : dropped;
         end else begin
           m_valid <= 1'b1;
           m_chan <= CH_W'(arg1);
           m_data <= rx_sh;
+          m_z <= kind1 == K_ZCONV;
+          m_ph <= ph1;
         end
       end
     end

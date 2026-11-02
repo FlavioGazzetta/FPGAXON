@@ -4,7 +4,7 @@ VERILATOR ?= verilator
 OUT       := out
 BUILD     := syn/build
 
-CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/car.sv rtl/dsp/spike_dsp.sv rtl/dsp/sorter.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/link/cmd_dec.sv rtl/top/fpgaxon_core.sv
+CORE_RTL  := rtl/common/sat.sv rtl/common/sync_fifo.sv rtl/dsp/car.sv rtl/dsp/spike_dsp.sv rtl/dsp/sorter.sv rtl/dsp/zmeas.sv rtl/link/packetizer.sv rtl/link/cobs_enc.sv rtl/link/cmd_dec.sv rtl/top/fpgaxon_core.sv
 TOP_RTL   := $(CORE_RTL) rtl/afe/afe_spi_master.sv rtl/link/uart_rx.sv rtl/link/uart_tx.sv rtl/top/fpgaxon_top.sv
 
 VFLAGS    := -sv --timing --timescale 1ns/1ps --assert -Wno-fatal -Wno-MULTITOP
@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort formal crossday check32 synth32 top32 test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal crossday check32 synth32 top32 zcheck test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -79,6 +79,13 @@ top: $(OUT)/samples.hex
 	$(OUT)/obj_tb_top/tb_top +in=$(OUT)/downlink.hex +out=$(OUT)/top_out.hex
 	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --check $(OUT)/top_out.hex
 
+# electrode impedance sweep through the full chip's pins with an RHD model on SPI
+zcheck:
+	$(call vbuild,tb_zcheck,tb/tb_zcheck.sv $(TOP_RTL))
+	$(PY) host/zcheck.py --write-hex $(OUT)/zcheck_downlink.hex
+	$(OUT)/obj_tb_zcheck/tb_zcheck +in=$(OUT)/zcheck_downlink.hex +out=$(OUT)/zcheck_out.hex +log=$(OUT)/zcheck_log.txt
+	$(PY) host/zcheck.py --check $(OUT)/zcheck_out.hex --log $(OUT)/zcheck_log.txt
+
 # 32-channel board top through its pins (uses the 4 x 8 data from check32)
 top32: check32
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module tb_top -GN_CH=32 -Mdir $(OUT)/obj_tb_top32 -o tb_top32 tb/tb_top.sv $(TOP_RTL)
@@ -90,12 +97,12 @@ host: check
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
 
-test: check sort spi uart cmd host top formal
+test: check sort spi uart cmd host top zcheck formal
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)
 	@mkdir -p $(BUILD)
-	yosys -q -l $(BUILD)/yosys.log -p "read_verilog -sv $(TOP_RTL); synth_ice40 -top fpgaxon_top -json $@"
+	yosys -q -l $(BUILD)/yosys.log -p "read_verilog -sv $(TOP_RTL); synth_ice40 -dsp -top fpgaxon_top -json $@"
 	@grep -A30 "Printing statistics" $(BUILD)/yosys.log | grep -E "SB_|cells" || true
 $(BUILD)/fpgaxon.asc: $(BUILD)/fpgaxon.json syn/icebreaker.pcf
 	nextpnr-ice40 --up5k --package sg48 --freq 12 --json $< --pcf syn/icebreaker.pcf \
@@ -107,7 +114,7 @@ $(BUILD)/fpgaxon.bin: $(BUILD)/fpgaxon.asc
 # 32-channel board build (RHD2132, 24 MHz from the PLL)
 synth32:
 	@mkdir -p $(BUILD)
-	yosys -q -l $(BUILD)/yosys32.log -p "read_verilog -sv $(TOP_RTL); chparam -set N_CH 32 fpgaxon_top; synth_ice40 -top fpgaxon_top -json $(BUILD)/fpgaxon32.json"
+	yosys -q -l $(BUILD)/yosys32.log -p "read_verilog -sv $(TOP_RTL); chparam -set N_CH 32 fpgaxon_top; synth_ice40 -dsp -top fpgaxon_top -json $(BUILD)/fpgaxon32.json"
 	nextpnr-ice40 --up5k --package sg48 --freq 24 --json $(BUILD)/fpgaxon32.json --pcf syn/icebreaker.pcf \
 	  --asc $(BUILD)/fpgaxon32.asc --log $(BUILD)/nextpnr32.log -q
 	@grep -E "Max frequency|ICESTORM_LC|ICESTORM_RAM|ICESTORM_PLL" $(BUILD)/nextpnr32.log | tail -5

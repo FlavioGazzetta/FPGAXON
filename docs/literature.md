@@ -62,6 +62,19 @@ All values are from the [Intan RHD2000 series datasheet](https://intantech.com/f
 | Amplifier bandwidth | upper cutoff 100 Hz–20 kHz and lower cutoff 0.1–500 Hz, set by on-chip registers; 3rd-order Butterworth roll-off above the upper cutoff |
 | CMRR / crosstalk | 82 dB / −68 dB |
 
+**Electrode impedance test** (datasheet, "On-Chip AC Current Waveform Generator", "Electrode Impedance Test", registers 5–7)
+
+| Fact | Value |
+|---|---|
+| Waveform generator | 8-bit DAC, 0 to 255/256 x 1.225 V, 4.785 mV per step, followed by a two-pole 10 kHz low-pass |
+| Series capacitor Cs | register 5 Zcheck scale: 00 = 0.1 pF, 01 = 1.0 pF, 11 = 10 pF; i(t) = Cs dv/dt |
+| Test current, 1 kHz full-scale sine | 0.38 nA (0.1 pF), 3.8 nA (1 pF), 38 nA (10 pF) |
+| Register 5 | D6 DAC power (120 µA when on), D5 load (test only, keep 0), D4:3 scale, D2 conn all (electroplating only), D1 sel pol (RHD2216: 0 = in+, 1 = in−), D0 Zcheck en |
+| Registers 6, 7 | 6 = DAC value, which "must be updated at regular intervals"; 7 = amplifier select (6 bits) |
+| Range limit | amplifiers saturate beyond ±5.0 mV |
+| Parasitics | amplifier 10 pF + ESD 0.4 pF + pad and package about 1.6 pF ≈ 12 pF (13 MΩ at 1 kHz) in parallel with each electrode |
+| Method | Z = peak voltage / peak current of the AC response (no DC current) |
+
 **Power**
 
 Supply current is the sum of these terms:

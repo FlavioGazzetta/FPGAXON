@@ -20,6 +20,8 @@
 //                      bit4 replay (samples from the downlink)
 //   02.. ch_mask       spike events per channel, one byte per 8     FF..
 //                      channels (02 = ch 0..7, 03 = ch 8..15, ...)
+//   10 zcheck          bit7 start an electrode impedance sweep,     00
+//                      bits 2:0 {pol, scale} (rtl/dsp/zmeas.sv)
 module cmd_dec #(
   parameter int N_CH = 16,
   parameter int CH_W = 4,
@@ -39,6 +41,8 @@ module cmd_dec #(
   output logic spk_en,
   output logic [N_CH-1:0] ch_mask,
   output logic replay_en,
+  output logic z_start, // one clock: start an impedance sweep with z_cfg
+  output logic [2:0] z_cfg,
 
   output logic m_valid, // replayed samples
   input logic m_ready,
@@ -230,8 +234,11 @@ module cmd_dec #(
       ch_mask <= '1;
       ack_req <= 1'b0;
       cmd_errors <= '0;
+      z_start <= 1'b0;
+      z_cfg <= 3'b001;
     end else begin
       ack_req <= 1'b0;
+      z_start <= 1'b0;
       if (good) begin
         ack_req <= 1'b1;
         ack_addr <= b1;
@@ -239,6 +246,10 @@ module cmd_dec #(
         case (b1)
           8'h00: thr_mult <= b2;
           8'h01: {replay_en, spk_en, sbp_en, lfp_en, car_en} <= b2[4:0];
+          8'h10: begin
+            z_cfg <= b2[2:0];
+            z_start <= b2[7];
+          end
           default: begin
             for (int i = 0; i < N_CH; i++) begin
               if (b1 == 8'(2 + i / 8)) begin

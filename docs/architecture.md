@@ -28,7 +28,7 @@ After reset the master runs the power-up program:
 4. `CALIBRATE`, then 9 dummy commands.
 5. `READ(40..44)`, which must return "INTAN" (`id_ok`), and register 63 gives the chip ID.
 
-It then sends one `CONVERT(0..15)` burst per frame tick. Each received word is tagged with the command that produced it, so channels 14 and 15 of one frame arrive at the start of the next without being mislabelled. One transaction is 37 clocks, so a 16-channel scan is 592 of the 600 clocks per frame at 12 MHz.
+It then sends one `CONVERT(0..15)` burst per frame tick (or an impedance-test frame, see below). Each received word is tagged with the command that produced it, so channels 14 and 15 of one frame arrive at the start of the next without being mislabelled. One transaction is 37 clocks, so a 16-channel scan is 592 of the 600 clocks per frame at 12 MHz.
 
 ## Recording core
 
@@ -67,6 +67,22 @@ The sorter works on events as they leave the FIFO, at the uplink's pace. It take
 
 On held-out data (centroids learned on the first 30 s, chip rule applied to the last 30 s), purity is 84%, against 70% if every event on a channel is one unit. That matches offline k-means. `make sort` checks the RTL bit for bit with centroids loaded over the downlink. Sorting adds little to velocity decoding here (Kalman R²: SBP 0.56 / 0.76, SBP + sorted units 0.60 / 0.76, sorted units alone 0.18 / 0.02). This agrees with reports that BCI decoders do not need sorted units. Its use is in identifying units and cell types, not in decoding.
 
+### Electrode impedance test (`rtl/dsp/zmeas.sv`, model `sim/fpgaxon_sim/impedance.py`)
+
+Electrode impedance is the standard health check of a chronic array: it rises as tissue encapsulates the tips and jumps when a lead breaks, and it sets the thermal noise floor. The RHD2000 has the circuit for it (datasheet, "Electrode Impedance Test"): an 8-bit DAC (4.785 mV per step, 2-pole 10 kHz filter) drives the selected electrode through a series capacitor Cs of 0.1, 1 or 10 pF, so the test current is i = Cs dv/dt. A 1 kHz full-scale sine gives 0.38, 3.8 or 38 nA, and with the amplifiers' ±5 mV range 1 pF covers up to about 1.3 MΩ. The SPI master has to keep rewriting the DAC.
+
+Writing `10 = 80 | pol << 2 | scale` starts a sweep. For each channel the front end sends impedance frames instead of the scan, `WRITE(5, DAC power + scale + en) WRITE(7, chan) WRITE(6, sine[k]) CONVERT(chan)`, which is 4 of the 16 word slots of a frame. The DAC steps through a 20-entry sine, which is 1 kHz at 20 kS/s, and every result comes back tagged with its table phase k. `zmeas` discards 200 samples (10 periods) while the electrode and filters settle. It then accumulates I = Σ x cos k and Q = Σ x sin k over 800 samples (40 periods), with tables scaled by 127, in 36 bits. The two 16 x 8 products use two of the UP5K's DSP blocks. It sends `05 ch I Q` and moves on. That takes 50 ms per electrode, 0.8 s for 16. Recording pauses meanwhile, and impedance samples never reach the DSP. At the end, register 5 is written back to 0 and the scan resumes.
+
+The host computes V = 32 (Q + jI) / (127 x 800) ADC steps and Z = V / (j 2π f Cs x 127 x 4.785 mV), times one complex calibration factor per Cs. It then removes the 12 pF of amplifier, ESD and pad capacitance that the datasheet says sits across every electrode. `sim/zcheck_study.py` runs the measurement through a physical model:
+- the DAC staircase and its filter
+- Cs, a Pt electrode (spreading resistance plus constant-phase element, α 0.8), and the 12 pF
+- the amplifier band (3rd-order Butterworth), the sampling instant, and saturation
+- the recorded neural signal of that channel as background
+
+Calibration uses a series RC test load. That matters: a plain resistor leaves a −3% bias on capacitive electrodes, because the staircase harmonics alias differently. With it, |Z| at 1 kHz is within 0.3% (median 0.1%) for 100–800 kΩ electrodes. The host auto-ranges from 10 pF down to 0.1 pF and keeps the largest current whose response stays under 3.5 mV. A lead that saturates even at 0.1 pF (above about 9 MΩ) is flagged open, and one under 20 kΩ is flagged shorted, so the host can mask both with `ch_mask`.
+
+`make zcheck` runs `tb/tb_zcheck.sv`. It drives the full board top through its pins, with a behavioural RHD2216 on the SPI bus. The model answers impedance conversions of the selected channel with gain[ch] x (last DAC step) + noise, which is the current into a resistive electrode. The sweep is started by a real downlink command over the UART. `host/zcheck.py --check` requires the uplink's I and Q to equal the Python lock-in of the conversions the model logged, bit for bit, and the recovered gain to be within 1% for every channel. The testbench also checks the register 5 settings, that the test circuit is switched off afterwards, and that the scan resumes.
+
 ### Buffers
 
 - **Event FIFO:** 64 x 76 bits. Events are dropped when it is full and counted in `ev_overflows`.
@@ -81,6 +97,8 @@ Payload fields are big-endian. Each payload is followed by its CRC-16/CCITT-FALS
 | Spike | 12 | `01`, channel, timestamp[31:0], peak[15:0], positive peak[15:0], width, unit | 16 B |
 | LFP | 35 | `02`, sequence[15:0], 16 x lfp[15:0] | 39 B |
 | SBP | 35 | `03`, sequence[15:0], 16 x sbp[15:0] | 39 B |
+| ACK | 3 | `04`, register, value | 7 B |
+| Impedance | 10 | `05`, channel, I[31:0], Q[31:0] | 14 B |
 
 LFP and SBP frames take priority over spikes, because they are periodic and only double-buffered. A receiver that loses or corrupts bytes discards that packet (CRC) and is back in sync at the next `00` (COBS). The host receiver (`host/receiver.py --corrupt`) demonstrates this.
 
@@ -94,6 +112,7 @@ Commands use the uplink's framing: payload + CRC-16, COBS encoded, ending in `00
 | 01 ctrl | 0F | bit 0 CAR, bit 1 LFP, bit 2 SBP, bit 3 spike events |
 | 01 ctrl bit 4 | 0 | replay: samples come from the downlink instead of the front end |
 | 02 / 03 ch_mask | FFFF | spike events per channel |
+| 10 zcheck | 01 | bit 7 starts an impedance sweep; bits 2:0 {pol, scale}: Cs 00 = 0.1 pF, 01 = 1 pF, 11 = 10 pF |
 
 **Replay (hardware in the loop).** In replay mode, a frame `20 | 16 x int16` is written into one bank of a double-buffered byte RAM. Only when its CRC is good is it handed to the core as channels 0..15, while the next frame arrives in the other bank. Front-end samples are discarded meanwhile. The DSP is driven by the data, not by the sample clock, so a replay at 1/7 of real time (1 Mbaud) gives exactly the real-time result. `host/hil.py` builds the stream and checks the chip's answer. `tb/tb_top.sv` runs it through the pins of `fpgaxon_top` (`make top`).
 
@@ -127,10 +146,12 @@ Target: Lattice iCE40 UP5K, SG48 package, iCEBreaker board pinout. Toolchain: Yo
 |---|---|
 | | 16 channels, 12 MHz | 32 channels, 24 MHz (PLL) |
 |---|---|---|
-| Logic cells | 4062 / 5280 (77%) | 4138 / 5280 (78%) |
+| Logic cells | 4176 / 5280 (79%) | 4118 / 5280 (78%) |
 | Block RAM (4 kbit) | 26 / 30 | 26 / 30 |
-| DSP blocks | 0 / 8 | 0 / 8 |
-| Max frequency | 26.9 MHz | 26.4 MHz |
+| DSP blocks | 4 / 8 | 4 / 8 |
+| Max frequency | 26.5 MHz | 26.7 MHz |
+
+Synthesis uses `synth_ice40 -dsp`, so multipliers go to the SB_MAC16 blocks: the lock-in's two products and the two threshold multiplies in `spike_dsp`. A first version of the lock-in used serial shift-add in logic and took about 800 more logic cells, filling 92% of the device.
 
 **Why the iCE40:** an implant's power budget is set by heat. Through a Utah array, tissue warms by about 0.029 °C per mW (Kim 2007), so about 34 mW gives the commonly used 1 °C limit. The RHD2216 alone needs about 8 mW at this bandwidth and sample rate (datasheet formulas), so the digital side must stay at a few mW. The UP5K is one of the lowest-power FPGAs, comes in a 7 x 7 mm package, and has an open toolchain. It is a prototyping step: a production implant would use an ASIC, as Neuralink does (about 6 mW per 256-channel ASIC).
 
@@ -157,12 +178,13 @@ The radio is the largest consumer. Sending LFP only on demand, and a narrower AF
 3. `sim/check_rtl.py` decodes it (COBS, CRC) and requires spike events, LFP and SBP frames to match exactly. It passes with CAR on and off, and with random output backpressure (`make check PLUSARGS="+nocar +stall"`).
 4. `tb/tb_afe_spi.sv` runs the SPI master against a behavioural RHD2216. The model has the two-command pipeline, registers, the "INTAN" ROM and a calibration window. The testbench checks the init sequence, the register values, the wait before CALIBRATE, the 9 dummy commands, the CS-high time, and the tagging and order of every sample.
 5. `tb/tb_top.sv` tests the whole board top level through its pins only. It sends replay-mode commands and 6,000 sample frames on `uart_rxd`, decodes `uart_txd`, and `host/hil.py --check` requires a bit-exact match with the model.
-6. `tb/tb_uart_tx.sv` decodes the UART line back into bytes. `tb/tb_cmd.sv` checks the downlink, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
+6. `tb/tb_zcheck.sv` runs an impedance sweep through the board top's pins against an RHD2216 model with the test circuit (see the impedance section). `host/zcheck.py --check` requires a bit-exact lock-in.
+7. `tb/tb_uart_tx.sv` decodes the UART line back into bytes. `tb/tb_cmd.sv` checks the downlink, and `host/receiver.py` parses the RTL stream with and without injected bit errors (`make host`).
 
-7. Formal proofs (`make formal`, SymbiYosys with ABC PDR), unbounded:
+8. Formal proofs (`make formal`, SymbiYosys with ABC PDR), unbounded:
    - `cobs_enc`: for any packet stream of 1–6 bytes and any backpressure, the output decodes back to exactly the input, and `00` appears only as the delimiter. A cover trace shows the property is not vacuous.
    - `sync_fifo`: against a reference queue model, data comes out in order and unchanged, empty and full are exact, and pushes into a full FIFO are dropped.
-   - `cmd_dec`, safety of the downlink: for any byte stream, a configuration register changes, a centroid is written, or an ACK is raised only right after a well-formed COBS frame that decodes to the right command with a correct CRC, and the new value is the frame's value. The harness decodes independently, with its own COBS decoder and the CRC residue test, and a cover trace shows a valid write is reachable. So no corrupted, truncated or forged frame can reconfigure the implant.
+   - `cmd_dec`, safety of the downlink: for any byte stream, a configuration register changes, a centroid is written, an impedance sweep (which pauses recording) starts, or an ACK is raised only right after a well-formed COBS frame that decodes to the right command with a correct CRC, and the new value is the frame's value. The harness decodes independently, with its own COBS decoder and the CRC residue test, and a cover trace shows a valid write is reachable. So no corrupted, truncated or forged frame can reconfigure the implant.
 
 All testbenches run on Verilator (`--binary --timing`). `make lint` lints the full design with Verilator and checks that Yosys parses it.
 

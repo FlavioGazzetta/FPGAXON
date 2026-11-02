@@ -1,7 +1,8 @@
 // Formal harness for rtl/link/cmd_dec.sv: for ANY downlink byte stream, a
 // configuration register changes only right after a well-formed COBS frame that
 // decodes to `10 addr data` + a correct CRC-16, and takes exactly that data; a
-// centroid is written only after a valid `30 ...` frame. Line noise, truncated,
+// centroid is written only after a valid `30 ...` frame, and an impedance sweep
+// starts only after a valid write to register 10. Line noise, truncated,
 // merged or forged frames can therefore never reconfigure the implant.
 // The harness decodes independently: its own COBS decoder, and the CRC residue
 // test (CRC over payload + its big-endian CRC is 0), not the RTL's comparison.
@@ -28,11 +29,13 @@ module cmd_formal (
   logic [40:0] cw_data;
   logic ack_req;
   logic [7:0] ack_addr, ack_data, cmd_errors;
+  logic z_start;
+  logic [2:0] z_cfg;
 
   cmd_dec #(.N_CH(2), .CH_W(1)) dut (
     .clk(clk), .rst_n(rst_n), .s_valid(s_valid), .s_data(s_data),
     .thr_mult(thr_mult), .car_en(car_en), .lfp_en(lfp_en), .sbp_en(sbp_en), .spk_en(spk_en),
-    .ch_mask(ch_mask), .replay_en(replay_en), .m_valid(m_valid), .m_ready(m_ready), .m_chan(m_chan),
+    .ch_mask(ch_mask), .replay_en(replay_en), .z_start(z_start), .z_cfg(z_cfg), .m_valid(m_valid), .m_ready(m_ready), .m_chan(m_chan),
     .m_data(m_data), .cw_en(cw_en), .cw_addr(cw_addr), .cw_data(cw_data), .ack_req(ack_req),
     .ack_addr(ack_addr), .ack_data(ack_data), .cmd_errors(cmd_errors));
 
@@ -121,11 +124,13 @@ module cmd_formal (
   logic [7:0] thr_q;
   logic [4:0] ctrl_q;
   logic [1:0] mask_q;
+  logic [2:0] zcfg_q;
   logic rst_q = 1'b0;
   always_ff @(posedge clk) begin
     thr_q <= thr_mult;
     ctrl_q <= {replay_en, spk_en, sbp_en, lfp_en, car_en};
     mask_q <= ch_mask;
+    zcfg_q <= z_cfg;
     rst_q <= rst_n;
   end
 
@@ -137,6 +142,9 @@ module cmd_formal (
       if (ch_mask != mask_q) assert (last_write && last_addr == 8'h02 && ch_mask == last_data[1:0]);
       if (ack_req) assert (last_write && ack_addr == last_addr && ack_data == last_data);
       if (cw_en) assert (last_cen);
+      // an impedance sweep (which pauses recording) starts only on a valid write to 10
+      if (z_start) assert (last_write && last_addr == 8'h10 && last_data[7]);
+      if (z_cfg != zcfg_q) assert (last_write && last_addr == 8'h10 && z_cfg == last_data[2:0]);
     end
   end
 

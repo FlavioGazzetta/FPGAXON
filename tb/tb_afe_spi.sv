@@ -69,7 +69,14 @@ module tb_afe_spi;
     .dropped(dropped),
     .init_done(init_done),
     .id_ok(id_ok),
-    .chip_id(chip_id)
+    .chip_id(chip_id),
+    .z_en(1'b0),
+    .z_on(1'b0),
+    .z_chan('0),
+    .z_scale(2'b01),
+    .z_pol(1'b0),
+    .m_z(),
+    .m_ph()
   );
 
   initial begin

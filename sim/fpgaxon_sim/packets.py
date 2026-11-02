@@ -23,9 +23,10 @@ damaged packets.
 """
 import numpy as np
 
-T_SPIKE, T_LFP, T_SBP, T_ACK = 0x01, 0x02, 0x03, 0x04
+T_SPIKE, T_LFP, T_SBP, T_ACK, T_IMP = 0x01, 0x02, 0x03, 0x04, 0x05
 CMD_WRITE, CMD_SAMPLES, CMD_CENTROID = 0x10, 0x20, 0x30
 REG_THR, REG_CTRL, REG_MASK_LO, REG_MASK_HI = 0x00, 0x01, 0x02, 0x03
+REG_ZCHECK = 0x10
 
 
 def crc16(data, crc=0xFFFF):
@@ -70,6 +71,12 @@ def frame_packet(payload):
     return cobs_encode(bytes(payload) + bytes([c >> 8, c & 255]))
 
 
+def zcheck_command(scale=1, pol=0):
+    """Start an electrode impedance sweep (series capacitor: scale 0 = 0.1 pF,
+    1 = 1 pF, 3 = 10 pF; pol: RHD2216 input, 0 = in+, 1 = in-)."""
+    return write_command(REG_ZCHECK, 0x80 | (pol << 2) | scale)
+
+
 def write_command(addr, data):
     """Downlink frame that sets one configuration register (rtl/link/cmd_dec.sv)."""
     return frame_packet(bytes([CMD_WRITE, addr & 255, data & 255]))
@@ -96,7 +103,7 @@ def parse(data, n_ch):
     """Returns (events (n,6) [ts,ch,pk,pos,width,unit] sorted, lfp dict seq->int16[n_ch],
     sbp dict seq->uint16[n_ch], stats dict(packets, crc_errors, bad_frames))."""
     ev, lfp, sbp = [], {}, {}
-    st = dict(packets=0, crc_errors=0, bad_frames=0, acks=[])
+    st = dict(packets=0, crc_errors=0, bad_frames=0, acks=[], imp=[])
     frames = bytes(data).split(b"\x00")
     if frames and frames[-1] == b"":
         frames = frames[:-1]
@@ -121,6 +128,9 @@ def parse(data, n_ch):
                        int.from_bytes(body[8:10], "big", signed=True), body[10], body[11]))
         elif t == T_ACK and len(body) == 3:
             st["acks"].append((body[1], body[2]))
+        elif t == T_IMP and len(body) == 10:            # ch, I, Q (rtl/dsp/zmeas.sv)
+            st["imp"].append((body[1], int.from_bytes(body[2:6], "big", signed=True),
+                              int.from_bytes(body[6:10], "big", signed=True)))
         elif t in (T_LFP, T_SBP) and len(body) == L:
             seq = int.from_bytes(body[1:3], "big")
             if t == T_LFP:

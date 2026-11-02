@@ -21,6 +21,14 @@ module fpgaxon_core #(
   output logic s_ready,
   input logic [CH_W-1:0] s_chan,
   input logic [15:0] s_data,
+  input logic s_z, // impedance-test sample (afe_spi_master m_z, m_ph)
+  input logic [4:0] s_ph,
+
+  output logic z_en, // impedance test control to the front end
+  output logic z_on,
+  output logic [CH_W-1:0] z_chan,
+  output logic [1:0] z_scale,
+  output logic z_pol,
 
   output logic m_valid, // COBS-framed byte stream, packets end with 00
   output logic [7:0] m_data,
@@ -101,11 +109,42 @@ module fpgaxon_core #(
   logic [CH_W-1:0] i_chan;
   logic [15:0] i_data;
 
-  assign i_valid = replay_en ? r_valid : s_valid;
+  logic z_start;
+  logic [2:0] z_cfg;
+  logic imp_req;
+  logic [7:0] imp_ch;
+  logic [31:0] imp_i, imp_q;
+
+  // impedance-test samples go to zmeas only, never into the recording path
+  assign i_valid = replay_en ? r_valid : (s_valid && !s_z);
   assign i_chan = replay_en ? r_chan : s_chan;
   assign i_data = replay_en ? r_data : s_data;
   assign r_ready = replay_en && i_ready;
-  assign s_ready = replay_en ? 1'b1 : i_ready; // front-end samples are discarded while replaying
+  assign s_ready = (replay_en || s_z) ? 1'b1 : i_ready; // front-end samples are discarded while replaying
+
+  zmeas #(
+    .N_CH(N_CH),
+    .CH_W(CH_W)
+  ) zm (
+    .clk(clk),
+    .rst_n(rst_n),
+    .start(z_start),
+    .cfg(z_cfg),
+    .s_valid(s_valid && s_ready),
+    .s_z(s_z),
+    .s_chan(s_chan),
+    .s_ph(s_ph),
+    .s_data(s_data),
+    .z_en(z_en),
+    .z_on(z_on),
+    .z_chan(z_chan),
+    .z_scale(z_scale),
+    .z_pol(z_pol),
+    .r_valid(imp_req),
+    .r_chan(imp_ch),
+    .r_i(imp_i),
+    .r_q(imp_q)
+  );
 
   assign spike_strobe = ev_valid;
   assign ev_keep = ev_valid && spk_en && ch_mask[ev_chan];
@@ -146,6 +185,8 @@ module fpgaxon_core #(
     .spk_en(spk_en),
     .ch_mask(ch_mask),
     .replay_en(replay_en),
+    .z_start(z_start),
+    .z_cfg(z_cfg),
     .cw_en(cw_en),
     .cw_addr(cw_addr),
     .cw_data(cw_data),
@@ -263,6 +304,8 @@ module fpgaxon_core #(
     .ack_req(ack_req),
     .ack_addr(ack_addr),
     .ack_data(ack_data),
+    .imp_req(imp_req),
+    .imp_data({imp_ch, imp_i, imp_q}),
     .lfp_en(lfp_en),
     .sbp_en(sbp_en),
     .sbp_done(sbp_done),

@@ -3,6 +3,7 @@
 //   LFP:   02 seq[15:0] N x lfp[15:0]
 //   SBP:   03 seq[15:0] N x sbp[15:0]
 //   ACK:   04 addr data                  (a downlink register write was applied)
+//   IMP:   05 ch I[31:0] Q[31:0]         (electrode impedance lock-in, rtl/dsp/zmeas.sv)
 // each followed by CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) of the payload.
 // m_last marks the final CRC byte, so cobs_enc can close the frame.
 module packetizer #(
@@ -29,6 +30,9 @@ module packetizer #(
   input logic [7:0] ack_addr,
   input logic [7:0] ack_data,
 
+  input logic imp_req, // one clock, at most one per 50 ms
+  input logic [71:0] imp_data, // {ch, I, Q}
+
   input logic lfp_en, // stream enables from the configuration registers
   input logic sbp_en,
 
@@ -48,7 +52,7 @@ module packetizer #(
 );
 
   typedef enum logic [3:0] {IDLE, POP, SORT, LOAD, SEND, WORD_READ, WORD_LOAD, CRC_LOAD, CRC_SEND} state_t;
-  typedef enum logic [1:0] {M_SPIKE, M_LFP, M_SBP, M_ACK} mode_t;
+  typedef enum logic [2:0] {M_SPIKE, M_LFP, M_SBP, M_ACK, M_IMP} mode_t;
 
   state_t state;
   state_t next_state;
@@ -65,6 +69,9 @@ module packetizer #(
   logic apend; // an ACK is waiting
   logic [15:0] apend_v;
   logic take_ack;
+  logic ipend; // an impedance result is waiting
+  logic [71:0] ipend_v;
+  logic take_imp;
   logic take_lfp;
   logic take_sbp;
   logic last_byte;
@@ -73,9 +80,10 @@ module packetizer #(
   logic [15:0] crc_n;
   logic xfer;
 
-  assign take_ack = state == IDLE && apend; // ACKs are rare and short
-  assign take_lfp = state == IDLE && !apend && lpend; // LFP and SBP next -> their buffers are only double-buffered
-  assign take_sbp = state == IDLE && !apend && !lpend && spend;
+  assign take_ack = state == IDLE && apend; // ACKs and impedance results are rare and short
+  assign take_imp = state == IDLE && !apend && ipend;
+  assign take_lfp = state == IDLE && !apend && !ipend && lpend; // LFP and SBP next -> their buffers are only double-buffered
+  assign take_sbp = state == IDLE && !apend && !ipend && !lpend && spend;
   assign xfer = m_valid && m_ready;
   assign last_byte = m_ready && nbytes == 4'd1;
   assign more_words = (mode == M_LFP || mode == M_SBP) && wch != (CH_W+1)'(N_CH);
@@ -91,7 +99,7 @@ module packetizer #(
   always_comb begin
     next_state = state;
     case (state)
-      IDLE: next_state = (apend || lpend || spend) ? SEND : (!fifo_empty ? POP : IDLE);
+      IDLE: next_state = (apend || ipend || lpend || spend) ? SEND : (!fifo_empty ? POP : IDLE);
       POP: next_state = SORT;
       SORT: next_state = sort_done ? LOAD : SORT;
       LOAD: next_state = SEND;
@@ -149,6 +157,10 @@ module packetizer #(
           sh <= {8'h04, apend_v, 72'h0};
           nbytes <= 4'd3;
           mode <= M_ACK;
+        end else if (ipend) begin // 05 ch I Q
+          sh <= {8'h05, ipend_v, 16'h0};
+          nbytes <= 4'd10;
+          mode <= M_IMP;
         end else if (lpend || spend) begin // header -> type seq
           sh <= {lpend ? 8'h02 : 8'h03, lpend ? lpend_seq : spend_seq, 72'h0};
           nbytes <= 4'd3;
@@ -186,7 +198,14 @@ module packetizer #(
       lpend <= 1'b0;
       spend <= 1'b0;
       apend <= 1'b0;
+      ipend <= 1'b0;
     end else begin
+      if (imp_req) begin
+        ipend <= 1'b1;
+        ipend_v <= imp_data;
+      end else if (take_imp) begin
+        ipend <= 1'b0;
+      end
       if (ack_req) begin
         apend <= 1'b1;
         apend_v <= {ack_addr, ack_data};

@@ -30,6 +30,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
    - packetizer with CRC-16 per packet and COBS framing, so the host resynchronises after any corrupted byte
    - downlink: threshold, CAR, stream enables and channel mask are set by CRC-checked commands over the UART, each acknowledged
    - replay mode: ADC frames can come over the downlink instead of the front end, for hardware-in-the-loop tests
+   - electrode impedance test: on command, the chip drives a 1 kHz sine from the Intan chip's DAC through its series capacitor into each electrode in turn, and demodulates the response with an on-chip lock-in; the host turns the result into |Z| and phase and flags open or shorted leads
 4. **Host** ([host/](host)). Receiver that checks and decodes the stream live from the UART (or a recording), and a Kalman filter that decodes hand velocity from the chip's output.
 5. **Implant model** ([blender/](blender)). Brain, skull, scalp, implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
 
@@ -43,8 +44,9 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | On-chip spike sorting (held out) | purity 84% vs 70% unsorted, centroids learned on the first 30 s and applied by the chip to the last 30 s |
 | Waveform features | trough-to-peak width 0.45 ms (pyramidal) vs 0.25 ms (interneurons): cell type from width 87% (balanced); host k-means sorting purity 84% (trough only: 76%, unsorted: 70%) |
 | Velocity decoding (held-out, 16 channels, Kalman filter) | R² = 0.56 (x), 0.76 (y) from spike-band power; 0.53 / 0.79 from spikes + SBP + LFP |
-| iCE40 UP5K usage | 76% logic cells, 26/30 block RAMs, 0 DSPs (16 ch); 78% at 32 ch |
-| Timing | 26.9 MHz achieved, 12 MHz required (16 ch); 26.4 MHz against 24 MHz from the PLL (32 ch) |
+| Electrode impedance (`make zcheck`, `sim/zcheck_study.py`) | 0.8 s per sweep of 16 electrodes; |Z| at 1 kHz within 0.3% (median 0.1%) for 100–800 kΩ electrodes in the physical model, open and shorted leads flagged; lock-in bit-exact through the chip's pins |
+| iCE40 UP5K usage | 79% logic cells, 26/30 block RAMs, 4/8 DSPs (16 ch); 78% at 32 ch |
+| Timing | 26.5 MHz achieved, 12 MHz required (16 ch); 26.7 MHz against 24 MHz from the PLL (32 ch) |
 | RTL vs Python model | bit-exact on 30,000 frames, with and without CAR and with random backpressure; full chip through its UART pins (replay) bit-exact on 6,000 frames |
 | Decoding vs channels (Kalman, SBP, mean R²) | 4 ch: 0.28, 8 ch: 0.45, 12 ch: 0.59, 16 ch: 0.66, still rising |
 | 32 channels (4 x 8 array, `make check32`, `make top32`, `make synth32`) | core and board top bit-exact; Kalman R² 0.71 / 0.87 from SBP; fits the iCE40 with the PLL at 24 MHz |
@@ -70,7 +72,7 @@ Decoding hand velocity from the chip's output:
 
 ![Electrode array in motor cortex](docs/images/array.jpg)
 
-The simulated neurons firing, slowed down 10x. A tip glows orange when the chip reports a spike on that channel (`make anim`):
+The simulated neurons firing, slowed down 10x. A tip glows when the chip reports a spike on that channel, coloured by the unit the on-chip sorter assigned (cyan, magenta, green, yellow for units 0 to 3, orange if unsorted) (`make anim`):
 
 ![Array animation](docs/images/array_anim.gif)
 
@@ -85,10 +87,11 @@ pip install -r sim/requirements.txt
 
 make sim       # brain model + bit-exact chip model + decoders -> out/ (about 45 s)
 make check     # RTL testbench on the simulated data, compared with the Python model
-make test      # check + sorting, SPI/Intan, UART, downlink, host-receiver, full-chip replay tests and formal proofs
+make test      # check + sorting, SPI/Intan, UART, downlink, host-receiver, full-chip replay and impedance tests, formal proofs
 make formal    # formal proofs only
 make lint      # Verilator lint of the whole design
 make sort      # learn sorting centroids, load them over the downlink, check the sorted stream
+make zcheck    # electrode impedance sweep through the full chip with an RHD model on SPI
 make check32   # the core at 32 channels (4 x 8 array) against the model
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
 make blender   # build the 3D scene and render stills -> out/renders/ (about 1.5 min)
@@ -96,7 +99,7 @@ make blender   # build the 3D scene and render stills -> out/renders/ (about 1.5
 
 On an iCEBreaker without a front end, `python3 host/hil.py --samples out/samples.hex --serial /dev/ttyUSB1` replays the simulated recording through the chip and checks its output bit for bit (`make top` runs the same test in simulation).
 
-Variants: `make check PLUSARGS="+nocar +stall"` switches CAR off over the downlink and adds random output backpressure. `python3 host/receiver.py --serial /dev/ttyUSB1 --decoder out/decoder.npz --set thr=96` configures and decodes a live board.
+Variants: `make check PLUSARGS="+nocar +stall"` switches CAR off over the downlink and adds random output backpressure. `python3 host/receiver.py --serial /dev/ttyUSB1 --decoder out/decoder.npz --set thr=96` configures and decodes a live board, and `python3 host/zcheck.py --serial /dev/ttyUSB1` measures the electrode impedances.
 
 To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.obj`, `brain.stl` or `brain.ply` in [blender/assets/](blender/assets). With the Blender MCP server running, `main(["--live", ...])` from `blender/build_scene.py` builds the scene into its own `FPGAXON` scene of an open Blender.
 
@@ -105,7 +108,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 | Path | Contents |
 |---|---|
 | [sim/](sim) | brain model, electrode/AFE/ADC model, bit-exact chip model, evaluation, decoders |
-| [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (car, spike_dsp, sorter), `link/` (packetizer, cobs_enc, cmd_dec, uart_tx, uart_rx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
+| [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (car, spike_dsp, sorter, zmeas), `link/` (packetizer, cobs_enc, cmd_dec, uart_tx, uart_rx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
 | [tb/](tb) | testbenches, including a behavioural Intan RHD2216 |
 | [host/](host) | uplink receiver and online decoder |
 | [syn/](syn) | iCE40 pin constraints |
@@ -124,6 +127,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 - [x] Downlink for configuration (threshold, CAR, stream enables, channel mask)
 - [x] Waveform features per spike (positive peak, trough-to-peak width)
 - [x] On-chip spike sorting (nearest centroid on waveform features, centroids from the host)
+- [x] Electrode impedance test (Intan on-chip current generator, lock-in on the FPGA)
 - [ ] Stimulation path for closed-loop operation
 - [ ] Real brain mesh, parametric CAD for the housing, KiCad PCB
 - [ ] ASIC flow (OpenLane, sky130) for area and power numbers

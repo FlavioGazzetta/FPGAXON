@@ -59,6 +59,11 @@ module fpgaxon_top #(
   logic smp_ready;
   logic [CH_W-1:0] smp_chan;
   logic [15:0] smp_data;
+  logic smp_z;
+  logic [4:0] smp_ph;
+  logic z_en, z_on, z_pol;
+  logic [CH_W-1:0] z_chan;
+  logic [1:0] z_scale;
   logic [15:0] afe_dropped;
   logic afe_ready;
   logic afe_id_ok;
@@ -111,7 +116,14 @@ module fpgaxon_top #(
     .dropped(afe_dropped),
     .init_done(afe_ready),
     .id_ok(afe_id_ok),
-    .chip_id(afe_chip_id)
+    .chip_id(afe_chip_id),
+    .z_en(z_en),
+    .z_on(z_on),
+    .z_chan(z_chan),
+    .z_scale(z_scale),
+    .z_pol(z_pol),
+    .m_z(smp_z),
+    .m_ph(smp_ph)
   );
 
   fpgaxon_core #(
@@ -126,6 +138,13 @@ module fpgaxon_top #(
     .s_ready(smp_ready),
     .s_chan(smp_chan),
     .s_data(smp_data),
+    .s_z(smp_z),
+    .s_ph(smp_ph),
+    .z_en(z_en),
+    .z_on(z_on),
+    .z_chan(z_chan),
+    .z_scale(z_scale),
+    .z_pol(z_pol),
     .m_valid(b_valid),
     .m_data(b_data),
     .m_ready(b_ready),
