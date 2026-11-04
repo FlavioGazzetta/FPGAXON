@@ -32,7 +32,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
    - replay mode: ADC frames can come over the downlink instead of the front end, for hardware-in-the-loop tests
    - electrode impedance test: on command, the chip drives a 1 kHz sine from the Intan chip's DAC through its series capacitor into each electrode in turn, and demodulates the response with an on-chip lock-in; the host turns the result into |Z| and phase and flags open or shorted leads
 4. **Host** ([host/](host)). Receiver that checks and decodes the stream live from the UART (or a recording), and a Kalman filter that decodes hand velocity from the chip's output.
-5. **Implant model** ([blender/](blender)). Brain, skull, scalp, implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
+5. **Implant model** ([blender/](blender)). A real head, skull and brain (modelled on an MRI scan, CC0), implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
 
 ## Results
 
@@ -113,7 +113,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 | [host/](host) | uplink receiver and online decoder |
 | [syn/](syn) | iCE40 pin constraints |
 | [blender/](blender) | scene builder |
-| [docs/](docs) | [architecture](docs/architecture.md), [literature and parameters](docs/literature.md) |
+| [docs/](docs) | [architecture](docs/architecture.md), [block diagram](docs/architecture.drawio) (draw.io), [literature and parameters](docs/literature.md) |
 
 ## Roadmap
 

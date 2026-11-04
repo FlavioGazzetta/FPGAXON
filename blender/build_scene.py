@@ -9,8 +9,9 @@ Builds:
   * brain     - blender/assets/brain.{glb,gltf,obj,stl,ply} if present (auto
                 scaled to 167 mm length, centred), else a procedural brain
                 with central + Sylvian sulci and a gyral pattern.
-  * skull     - conformal vault ~4 mm above the cortex, 6 mm thick, with a
-                craniotomy at the implant site, semi-transparent.
+  * head      - adult head to ANSUR II proportions (lofted, no face features),
+                scalp 5.5 mm; skull vault 6.5 mm, 4 mm above the cortex, cut
+                along the cranial base, with a craniotomy at the implant site.
   * implant   - titanium housing (23 mm x 5 mm) seated in the craniotomy,
                 cutaway to show battery, PCB, SoC/FPGA, AFE, PMIC, radio,
                 charging coil and ceramic RF window; feedthrough + lead.
@@ -48,6 +49,8 @@ def parse_args():
     ap.add_argument("--brain", default=None, help="mesh file to use instead of procedural brain")
     ap.add_argument("--brain-rot", default="0,0,0", help="XYZ degrees applied to imported brain")
     ap.add_argument("--target", default=None, help="x,y,z mm implant target on cortex (override)")
+    ap.add_argument("--procedural-head", action="store_true",
+                    help="lofted ANSUR head and procedural brain instead of blender/assets/head_mri.obj")
     ap.add_argument("--detail", type=int, default=8, help="icosphere subdivisions for procedural brain")
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--res", default="1600x900")
@@ -268,16 +271,19 @@ def central_sulcus_y(z):
 def hemisphere(side, sub, coll, mat):
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=sub, radius=1.0)
-    cx = 35.5 * side
+    cx = 32.0 * side
     for v in bm.verts:
         x, y, z = v.co
         lat = x * side
-        llat = 34.0 * lat if lat >= 0 else -34.0 * (abs(lat) ** 0.55)
-        taper = 1.0 - 0.20 * max(0.0, y) ** 2 - 0.10 * max(0.0, -y) ** 2
+        llat = 30.0 * lat if lat >= 0 else -30.0 * (abs(lat) ** 0.55)
+        llat *= 1.0 - 0.32 * max(0.0, z) ** 3                                   # domed vertex
+        taper = 1.0 - 0.32 * max(0.0, y) ** 2 - 0.12 * max(0.0, -y) ** 2
         lz = 52.0 * z if z > 0 else 36.0 * z
         # temporal lobe hangs lower, laterally, in the middle third
         lz -= 12.0 * math.exp(-((y - 0.1) / 0.3) ** 2) * max(0.0, -z) * max(0.0, lat)
-        v.co = Vector((cx + side * llat * taper, 82.0 * y, lz + 10.0))
+        # frontal and occipital poles converge towards the midline (about 22 mm off it, not 32)
+        conv = 1.0 - 0.30 * max(0.0, y) ** 3 - 0.25 * max(0.0, -y) ** 3   # and the occipital poles
+        v.co = Vector(((cx + side * llat * taper) * conv, 78.5 * y, lz + 10.0))
     bm.normal_update()
     off = Vector((17.3, -4.1, 9.7)) * (1 if side > 0 else 2)
     for v in bm.verts:
@@ -316,12 +322,12 @@ def cerebellum(coll, mat):
     bmesh.ops.create_icosphere(bm, subdivisions=6, radius=1.0)
     for v in bm.verts:
         x, y, z = v.co
-        v.co = Vector((48.0 * x, -62.0 + 27.0 * y, -30.0 + 22.0 * z))
+        v.co = Vector((46.0 * x, -52.0 + 25.0 * y, -30.0 + 21.0 * z))   # under the occipital lobes
     bm.normal_update()
     for v in bm.verts:
         p = v.co
         d = -0.8 * abs(math.sin(p.z * 1.4 + 2.0 * noise.noise(p * 0.05)))
-        d -= 3.0 * math.exp(-(p.x / 2.5) ** 2) * smoothstep(-70.0, -80.0, p.y)
+        d -= 3.0 * math.exp(-(p.x / 2.5) ** 2) * smoothstep(-60.0, -70.0, p.y)
         v.co = p + v.normal * d
     return mesh_object("cerebellum", bm, coll, mat)
 
@@ -429,24 +435,139 @@ def smoothed_normal(verts, loc, fallback, radius=7.0):
 # ----------------------------------------------------------------------------
 # skull
 # ----------------------------------------------------------------------------
-def _conformal_shell(brain_objs, coll, name, mat, gap, thick, smooth_iter=25):
-    """Closed shell that follows the brain `gap` mm out, `thick` mm thick."""
+# Head profile: one cross-section per depth d below the vertex (mm), each a front
+# and a back superellipse half joined at the widest line y0:
+#   (d, y0, W, yf, yb, nf, nb)  W half-width, yf / yb front / back extent,
+#   nf / nb exponents (2 = ellipse, < 2 pointed, > 2 boxy). y is anterior, from
+# the ear canal (tragion). Anchored to ANSUR II male means (US Army 2012,
+# n = 4082): head length 199.5, head breadth 154.3, tragion to top of head 131.1,
+# bizygomatic breadth 142.6, menton-sellion 122.6, neck circumference 398; the
+# jaw width (~120 bigonial) and the profile shape between landmarks are estimates.
+# No face features: the face is a smooth mannequin surface.
+HEAD_PROFILE = [
+    (0.0, -10, 0.5, -9, -11, 2.0, 2.0),
+    (4.0, -10, 30, 27, -42, 2.0, 2.0),
+    (14.0, -12, 52, 56, -66, 2.2, 2.2),
+    (30.0, -15, 67.5, 78, -85, 2.4, 2.4),
+    (50.0, -18, 75, 89.5, -96, 2.5, 2.5),
+    (72.0, -20, 77.2, 94, -101, 2.4, 2.5),       # max breadth 154.3, opisthocranion
+    (92.0, -18, 76.5, 98.5, -100, 2.3, 2.4),     # glabella: length 199.5
+    (108.0, -15, 74, 93, -96, 2.2, 2.3),         # sellion (nasal root) recess
+    (124.0, -12, 71.3, 91, -89, 2.0, 2.4),       # cheekbones: bizygomatic 142.6
+    (142.0, -10, 68, 90, -80, 1.8, 2.5),
+    (162.0, -8, 64, 89, -72, 1.6, 2.5),
+    (182.0, -6, 61, 87, -67, 1.5, 2.5),
+    (198.0, -6, 60, 84, -66, 1.4, 2.6),          # jaw angle
+    (212.0, -9, 60, 80, -68, 1.3, 2.4),
+    (224.0, -10, 60, 73, -70, 1.25, 2.3),
+    (231.0, -11, 60, 64, -72, 1.4, 2.2),         # menton: menton-sellion 122.6
+    (242.0, -12, 60, 53, -71, 1.8, 2.1),         # under the chin, sloping back to the throat
+    (254.0, -11, 60, 50, -70, 2.0, 2.0),
+    (300.0, -11, 60, 50, -70, 2.0, 2.0),         # neck 120 x 120 mm, circumference ~380
+]
+TRAGION_DEPTH = 131.1
+
+
+def _profile_at(d):
+    """Cross-section parameters at depth d, Catmull-Rom between the table rows."""
+    P = HEAD_PROFILE
+    if d <= P[0][0]:
+        return P[0][1:]
+    for i in range(len(P) - 1):
+        if P[i][0] <= d <= P[i + 1][0]:
+            t = (d - P[i][0]) / (P[i + 1][0] - P[i][0])
+            p0, p1, p2, p3 = P[max(i - 1, 0)], P[i], P[i + 1], P[min(i + 2, len(P) - 1)]
+            return tuple(0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - e) * t * t
+                                + (-a + 3 * b - 3 * c + e) * t ** 3)
+                         for a, b, c, e in zip(p0[1:], p1[1:], p2[1:], p3[1:]))
+    return P[-1][1:]
+
+
+def loft_head(coll, name, mat, origin, inset=0.0, d_max=300.0, step=2.0, n_ring=128):
+    """Closed head surface lofted from HEAD_PROFILE, `inset` mm inside the skin.
+    origin: position of the vertex (top of head) at y = tragion."""
+    ox, oy, oz = origin
     bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=6, radius=1.0)
-    bmesh.ops.scale(bm, vec=(95, 120, 95), verts=bm.verts)
-    bmesh.ops.translate(bm, vec=(0, -10, 0), verts=bm.verts)
-    obj = mesh_object(name, bm, coll, mat)
-    bvh, _ = bvh_of(brain_objs)
-    for v in obj.data.vertices:          # shrink onto the brain, then offset outwards
-        loc, nrm, _, _ = bvh.find_nearest(v.co)
-        if loc is not None:
-            v.co = loc + (v.co - loc).normalized() * gap
-    sm = obj.modifiers.new("smooth", "SMOOTH")
-    sm.factor, sm.iterations = 1.0, smooth_iter
-    obj = bake(obj)
-    so = obj.modifiers.new("thickness", "SOLIDIFY")
-    so.thickness, so.offset = thick, 1.0
-    return bake(obj)
+    rings = []
+    d = inset
+    while d <= d_max + 1e-6:
+        y0, W, yf, yb, nf, nb = _profile_at(d)
+        W, yf, yb = max(W - inset, 0.3), yf - inset, yb + inset
+        ring = []
+        for k in range(n_ring):
+            t = 2 * math.pi * k / n_ring
+            c, s_ = math.cos(t), math.sin(t)
+            front = c >= 0
+            n_ = nf if front else nb
+            ext = (yf - y0) if front else (y0 - yb)
+            y = y0 + math.copysign(abs(c) ** (2 / n_), c) * ext
+            x = math.copysign(abs(s_) ** (2 / n_), s_) * W
+            ring.append(bm.verts.new((ox + x, oy + y, oz - d)))
+        rings.append(ring)
+        d += step
+    for r0, r1 in zip(rings, rings[1:]):
+        for k in range(n_ring):
+            bm.faces.new((r0[k], r0[(k + 1) % n_ring], r1[(k + 1) % n_ring], r1[k]))
+    top = bm.verts.new((ox, oy - 10.0, oz - inset + 0.3))
+    for k in range(n_ring):
+        bm.faces.new((top, rings[0][(k + 1) % n_ring], rings[0][k]))
+    bm.faces.new(list(reversed(rings[-1])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, coll, mat)
+
+
+def _skull_outer(coll, O, floor_d, scalp=5.5):
+    o = loft_head(coll, "_skull_probe", None, O, inset=0.0, d_max=floor_d)
+    o.data.update()
+    nrm = [v.normal.copy() for v in o.data.vertices]   # read all first: moving a vertex re-derives normals
+    for v, nv in zip(o.data.vertices, nrm):            # true normal offset under the scalp
+        v.co -= nv * scalp
+    o.data.update()
+    return o
+
+
+FLOOR_D = 145.0     # cranial floor (posterior fossa) below the vertex
+
+
+def head_origin(brain_objs, cushion=3.0, bone=6.5, scalp=5.5):
+    """Vertex `cushion` + bone + scalp above the highest cortex, tragion fore-aft
+    centred on the brain (y = 0 of HEAD_PROFILE is the ear canal)."""
+    vs = [o.matrix_world @ v.co for o in brain_objs[:3] for v in o.data.vertices]
+    zt = max(v.z for v in vs) + cushion + bone + scalp
+    upper = [v for v in vs if v.z > zt - 100]
+    yf, yb = max(v.y for v in upper), min(v.y for v in upper)
+    oy = 0.5 * ((yf + yb) - (_profile_at(70)[2] + _profile_at(72)[3]))
+    return Vector((0.0, oy, zt))
+
+
+def conform_brain(brain_objs, O, gap=1.0, bone=6.5, scalp=5.5, floor_d=FLOOR_D):
+    """The brain takes the shape of the skull: cortex that would reach into the
+    inner table is pressed back to `gap` mm inside it (CSF is typically ~4 mm).
+    Returns the largest correction in mm."""
+    tmp = collection("_probe")
+    probe = _skull_outer(tmp, O, floor_d, scalp)
+    bm = bmesh.new()
+    bm.from_mesh(probe.data)
+    bvh = BVHTree.FromBMesh(bm)
+    z_ok = O.z - floor_d + scalp + bone + 6.0
+    worst = 0.0
+    for o in brain_objs[:3]:
+        me = o.data
+        for v in me.vertices:
+            p = o.matrix_world @ v.co
+            if p.z < z_ok:
+                continue
+            loc, nrm, _, d = bvh.find_nearest(p)
+            sd = d if (loc - p).dot(nrm) > 0 else -d
+            if sd < bone + gap:
+                v.co = o.matrix_world.inverted() @ (p - nrm * (bone + gap - sd))
+                worst = max(worst, bone + gap - sd)
+        me.update()
+    bm.free()
+    bpy.data.objects.remove(probe)
+    bpy.data.collections.remove(tmp)
+    print(f"[head] vertex z = {O.z:.1f} mm, tragion y = {O.y:.1f} mm; cortex pressed in by up to {worst:.1f} mm to fit the skull")
+    return worst
 
 
 def _boolean(obj, cutters, op="DIFFERENCE"):
@@ -464,28 +585,136 @@ def _boolean(obj, cutters, op="DIFFERENCE"):
     return obj
 
 
-def head(brain_objs, coll, mats, P, n, hole_r=12.5, cutaway=True):
-    """Skull vault (outer table / diploe / inner table look via the cut-face material)
-    and scalp, with a stepped illustration cutaway in front of the implant, so the
-    overview shows brain, bone and scalp layers and the implant seated in the bone."""
+def head(brain_objs, coll, mats, P, n, O, hole_r=12.5, cutaway=True, floor_d=FLOOR_D):
+    """Skull (outer table / diploe / inner table look via the cut-face material)
+    and the whole head, with a stepped illustration cutaway in front of the implant,
+    so the overview shows brain, bone and scalp layers and the implant seated in the
+    bone. The cutaway stops at the cranial base (floor_d below the vertex, about
+    the posterior fossa floor), where the cranium is closed, so the cut never opens
+    the face or the neck."""
+    z_floor = O.z - floor_d
     cutter_coll = collection("_cutters")
-    base = primitive("box", cutter_coll, "cut_base", mats["bone_cut"], size=(400, 400, 200), loc=(0, 0, -112.0))
     hole = primitive("cyl", cutter_coll, "cut_hole", mats["bone_cut"], r=hole_r, h=60.0, seg=128)
     hole.matrix_world = frame_from_normal(P + n * 8.0, n)
-    # the anterior-left wedge is removed from the bone, and a larger one from the scalp
-    bone_win = primitive("box", cutter_coll, "cut_bone_win", mats["bone_cut"], size=(200, 200, 300),
-                         loc=(-100 - 4.0, P.y + hole_r + 4.0 + 100, 0))
-    scalp_base = primitive("box", cutter_coll, "cut_scalp_base", mats["scalp_cut"], size=(400, 400, 200),
-                           loc=(0, 0, -104.0))
-    scalp_win = primitive("box", cutter_coll, "cut_scalp_win", mats["scalp_cut"], size=(200, 200, 300),
-                          loc=(-100 - 8.0, P.y - hole_r - 14.0 + 100, 0))
-    bone = _conformal_shell(brain_objs, coll, "skull", mats["skull"], gap=4.0, thick=6.0)
-    bone = _boolean(bone, [base, hole] + ([bone_win] if cutaway else []))
-    scalp = _conformal_shell(brain_objs, coll, "scalp", mats["scalp"], gap=10.6, thick=5.0, smooth_iter=40)
-    scalp = _boolean(scalp, [scalp_base] + ([scalp_win] if cutaway else [hole]))
-    for c in (base, hole, bone_win, scalp_base, scalp_win):
+    # the anterior-left wedge is removed from the bone, a larger one from the scalp, both above the floor
+    top = O.z + 20.0
+    bone_win = primitive("box", cutter_coll, "cut_bone_win", mats["bone_cut"], size=(200, 200, top - z_floor - 4.0),
+                         loc=(-100 - 4.0, P.y + hole_r + 4.0 + 100, (top + z_floor + 4.0) / 2))
+    scalp_win = primitive("box", cutter_coll, "cut_scalp_win", mats["scalp_cut"], size=(200, 200, top - z_floor),
+                          loc=(-100 - 8.0, P.y - hole_r - 14.0 + 100, (top + z_floor) / 2))
+    # skull: the cranium (outer table 5.5 mm under the skin, 6.5 mm thick), closed at ear level
+    bone = _skull_outer(coll, O, floor_d)
+    bone.name = "skull"
+    bone.data.materials.append(mats["skull"])
+    so = bone.modifiers.new("thickness", "SOLIDIFY")
+    so.thickness, so.offset = 6.5, -1.0
+    bone = bake(bone)
+    bone = _boolean(bone, [hole] + ([bone_win] if cutaway else []))
+    # the whole head down to the neck, 5.5 mm of scalp shown in the cut
+    scalp = loft_head(coll, "scalp", mats["scalp"], O, inset=0.0, d_max=290.0)
+    so = scalp.modifiers.new("thickness", "SOLIDIFY")
+    so.thickness, so.offset = 5.5, -1.0
+    scalp = bake(scalp)
+    scalp = _boolean(scalp, [scalp_win] if cutaway else [hole])
+    for c in (hole, bone_win, scalp_win):
         bpy.data.objects.remove(c)
     bpy.data.collections.remove(cutter_coll)
+    return bone, scalp
+
+
+HEAD_MRI = os.path.join(HERE, "assets", "head_mri.obj")
+MRI_TARGET = "-38,-4,58"      # left precentral hand knob, relative to the brain's centre and top
+
+
+def _subsurf(obj, levels):
+    m = obj.modifiers.new("subsurf", "SUBSURF")
+    m.levels = m.render_levels = levels
+    return bake(obj)
+
+
+def import_mri_head(path, c_brain, c_skull, bmat, mats, brain_top=64.0):
+    """Skull, jaw, brain and skin of one person, modelled on their MRI
+    (OpenGameArt "Brain and Skull" by drummyfish, CC0; blender/assets/README.md).
+    Turned to +Y anterior, centred on the brain with its top at brain_top (the frame
+    the rest of the scene uses), subdivided, the skin given 5 mm of thickness."""
+    before = set(bpy.data.objects)
+    bpy.ops.wm.obj_import(filepath=path)
+    new = {o.name.split(".")[0]: o for o in bpy.data.objects if o not in before}
+    R = Matrix.Rotation(math.pi, 4, "Z")            # the file faces -Y
+    for o in new.values():
+        o.data.transform(R @ o.matrix_world)
+        o.matrix_world = Matrix.Identity(4)
+    bv = [v.co for v in new["brain"].data.vertices]
+    lo = Vector([min(c[i] for c in bv) for i in range(3)])
+    hi = Vector([max(c[i] for c in bv) for i in range(3)])
+    T = Matrix.Translation(Vector((-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, brain_top - hi.z)))
+    out = {}
+    for name, o in new.items():
+        for c in o.users_collection:
+            c.objects.unlink(o)
+        if name == "eyes":
+            bpy.data.objects.remove(o)
+            continue
+        o.data.transform(T)
+        bm = bmesh.new()
+        bm.from_mesh(o.data)                         # close the neck (and any small gaps) so booleans work
+        bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=0)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(o.data)
+        bm.free()
+        link(o, c_brain if name == "brain" else c_skull)
+        o.data.materials.clear()
+        o.data.materials.append(bmat if name == "brain" else (mats["scalp"] if name == "face" else mats["skull"]))
+        out[name] = _subsurf(o, 2)
+        out[name].data.polygons.foreach_set("use_smooth", [True] * len(out[name].data.polygons))
+    scalp = out["face"]
+    scalp.name = "scalp"                              # a surface: cut_head opens it, then gives it thickness
+    out["skull"].name = "skull"
+    print(f"[head] MRI head: brain {hi.x - lo.x:.0f} x {hi.y - lo.y:.0f} x {hi.z - lo.z:.0f} mm")
+    return [out["brain"]], out["skull"], scalp
+
+
+def _window_surface(obj, x_max, y_min, z_min, z_max):
+    """Remove the part of a surface inside the box x < x_max, y > y_min,
+    z_min < z < z_max, after slicing it along the box planes for clean edges."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    for co, no in (((x_max, 0, 0), (1, 0, 0)), ((0, y_min, 0), (0, 1, 0)),
+                   ((0, 0, z_min), (0, 0, 1)), ((0, 0, z_max), (0, 0, 1))):
+        geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=co, plane_no=no)
+    dead = []
+    for f in bm.faces:
+        c = f.calc_center_median()
+        if c.x < x_max and c.y > y_min and z_min < c.z < z_max:
+            dead.append(f)
+    bmesh.ops.delete(bm, geom=dead, context="FACES")
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+
+
+def cut_head(bone, scalp, P, n, mats, z_floor, top, hole_r=12.5, scalp_thick=5.0):
+    """Craniotomy and the stepped illustration cutaway, between z_floor and top.
+    The bone is cut with booleans; the skin surface is opened first and then given
+    its thickness, with the cut faces in the section colour."""
+    cutter_coll = collection("_cutters")
+    hole = primitive("cyl", cutter_coll, "cut_hole", mats["bone_cut"], r=hole_r, h=60.0, seg=128)
+    hole.matrix_world = frame_from_normal(P + n * 8.0, n)
+    bone_win = primitive("box", cutter_coll, "cut_bone_win", mats["bone_cut"], size=(200, 200, top - z_floor - 4.0),
+                         loc=(-100 - 4.0, P.y + hole_r + 4.0 + 100, (top + z_floor + 4.0) / 2))
+    bone = _boolean(bone, [hole, bone_win])
+    for c in (hole, bone_win):
+        bpy.data.objects.remove(c)
+    bpy.data.collections.remove(cutter_coll)
+    _window_surface(scalp, -8.0, P.y - hole_r - 14.0, z_floor, top)
+    if mats["scalp_cut"].name not in [m.name for m in scalp.data.materials]:
+        scalp.data.materials.append(mats["scalp_cut"])
+    so = scalp.modifiers.new("thickness", "SOLIDIFY")
+    so.thickness, so.offset = scalp_thick, -1.0
+    so.use_rim, so.material_offset_rim = True, 1
+    scalp = bake(scalp)
+    scalp.data.polygons.foreach_set("use_smooth", [p.material_index == 0 for p in scalp.data.polygons])
     return bone, scalp
 
 
@@ -1051,7 +1280,13 @@ def main(argv=None):
                             for e in ("glb", "gltf", "obj", "stl", "ply")], []))
         brain_path = found[0] if found else None
     bmat = brain_material()
-    if brain_path:
+    mri = brain_path is None and os.path.exists(HEAD_MRI) and not args.procedural_head
+    if mri:
+        brain_objs, mri_skull, mri_scalp = import_mri_head(HEAD_MRI, c_brain, c_skull, bmat, mats)
+        procedural = False
+        if args.target is None:
+            args.target = MRI_TARGET
+    elif brain_path:
         brain_objs = import_brain(brain_path, args.brain_rot, c_brain, bmat)
         procedural = False
     else:
@@ -1060,13 +1295,19 @@ def main(argv=None):
                       cerebellum(c_brain, bmat), brainstem(c_brain, bmat)]
         procedural = True
 
+    if not mri:
+        O = head_origin(brain_objs)
+        conform_brain(brain_objs, O)
     P, n = find_target(brain_objs[:1] if procedural else brain_objs, args.target, procedural)
     print(f"[target] implant target on cortex: {tuple(round(c, 1) for c in P)}  normal {tuple(round(c, 2) for c in n)}")
     M = frame_from_normal(P, n)
     t1 = M.col[0].xyz
     t2 = M.col[1].xyz
 
-    head(brain_objs, c_skull, mats, P, n)
+    if mri:
+        cut_head(mri_skull, mri_scalp, P, n, mats, z_floor=-48.0, top=100.0)
+    else:
+        head(brain_objs, c_skull, mats, P, n, O)
     dura_patch(brain_objs[:1] if procedural else brain_objs, c_skull, mats["dura"], P, n)
     # cutaway faces the implant camera, which sits at -t1 / -t2 in housing frame
     impl_root, impl_parts = implant(P, n, c_impl, mats, cam_side=Vector((-1, -1, 0)))

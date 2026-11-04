@@ -121,7 +121,7 @@ synth32:
 	icepack $(BUILD)/fpgaxon32.asc $(BUILD)/fpgaxon32.bin
 
 blender: $(OUT)/samples.hex
-	$(BLENDER) -b --factory-startup -P blender/build_scene.py -- --data $(OUT)/blender_data.json --out $(OUT)
+	$(BLENDER) -b --factory-startup -P blender/build_scene.py -- --data $(OUT)/blender_data.json --out $(OUT) $(ARGS)
 
 # array close-up animation (1 s simulated at 10x slow motion) -> docs/images/array_anim.gif
 anim: $(OUT)/samples.hex
