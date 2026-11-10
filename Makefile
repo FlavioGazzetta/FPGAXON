@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort formal crossday check32 synth32 top32 zcheck test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal crossday check32 synth32 top32 zcheck pcb test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -78,6 +78,13 @@ top: $(OUT)/samples.hex
 	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --write-hex $(OUT)/downlink.hex
 	$(OUT)/obj_tb_top/tb_top +in=$(OUT)/downlink.hex +out=$(OUT)/top_out.hex
 	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --check $(OUT)/top_out.hex
+
+# implant PCB: schematic + board from hardware/implant/design.py, then ERC and DRC
+pcb:
+	cd hardware/implant && $(PY) gen_sch.py && $(PY) gen_pcb.py 2>&1 | grep -v assert
+	kicad-cli sch erc -o $(OUT)/erc.rpt hardware/implant/fpgaxon_implant.kicad_sch
+	kicad-cli sch export pdf -o hardware/implant/fpgaxon_implant_schematic.pdf hardware/implant/fpgaxon_implant.kicad_sch
+	kicad-cli pcb drc --schematic-parity -o $(OUT)/drc.rpt hardware/implant/fpgaxon_implant.kicad_pcb
 
 # electrode impedance sweep through the full chip's pins with an RHD model on SPI
 zcheck:

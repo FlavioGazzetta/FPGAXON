@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "fpgaxon")(type "KiCad")(uri "${KIPRJMOD}/fpgaxon.kicad_sym")(options "")(descr "FPGAXON parts"))
+)

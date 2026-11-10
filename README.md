@@ -112,6 +112,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 | [tb/](tb) | testbenches, including a behavioural Intan RHD2216 |
 | [host/](host) | uplink receiver and online decoder |
 | [syn/](syn) | iCE40 pin constraints |
+| [hardware/implant/](hardware/implant) | KiCad 10 schematic and 6-layer 21.5 mm round PCB of the implant, generated from `design.py` |
 | [blender/](blender) | scene builder |
 | [docs/](docs) | [architecture](docs/architecture.md), [block diagram](docs/architecture.drawio) (draw.io), [literature and parameters](docs/literature.md) |
 
@@ -129,5 +130,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 - [x] On-chip spike sorting (nearest centroid on waveform features, centroids from the host)
 - [x] Electrode impedance test (Intan on-chip current generator, lock-in on the FPGA)
 - [ ] Stimulation path for closed-loop operation
-- [ ] Real brain mesh, parametric CAD for the housing, KiCad PCB
+- [x] Real head, skull and brain mesh (MRI based, CC0)
+- [x] KiCad schematic and placed PCB of the implant (routing next)
+- [ ] Parametric CAD for the housing
 - [ ] ASIC flow (OpenLane, sky130) for area and power numbers

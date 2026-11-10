@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "fpgaxon")(type "KiCad")(uri "${KIPRJMOD}/fpgaxon.pretty")(options "")(descr "FPGAXON footprints"))
+)
