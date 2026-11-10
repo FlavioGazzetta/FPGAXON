@@ -1,0 +1,11 @@
+# FPGAXON implant board (hardware/implant), iCE40UP5K-SG48; pins chosen for routing
+set_io -nowarn clk 35
+set_io -nowarn uart_txd 2
+set_io -nowarn uart_rxd 3
+set_io -nowarn btn_n 4
+set_io -nowarn afe_miso 9
+set_io -nowarn afe_mosi 10
+set_io -nowarn afe_sclk 11
+set_io -nowarn afe_cs_n 12
+set_io -nowarn led_r_n 46
+set_io -nowarn led_g_n 48

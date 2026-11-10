@@ -7,7 +7,9 @@
 // Checks: init sequence (register values, wait before CALIBRATE, 9 dummies),
 // chip id detection, CS high time, and that every sample is tagged with the right
 // channel in order with none missing.
-module tb_afe_spi;
+module tb_afe_spi #(
+  parameter int CH_BASE = 0
+);
 
   localparam int N_CH = 16;
   localparam int CH_W = 4;
@@ -53,7 +55,8 @@ module tb_afe_spi;
   afe_spi_master #(
     .N_CH(N_CH),
     .CH_W(CH_W),
-    .CLKS_PER_FRAME(600)
+    .CLKS_PER_FRAME(600),
+    .CH_BASE(CH_BASE)
   ) dut (
     .clk(clk),
     .rst_n(rst_n),
@@ -117,7 +120,7 @@ module tb_afe_spi;
       end else begin
         case (rx[15:14])
           2'b00: begin
-            res = {rx[11:8], conv_count[rx[13:8]]}; // {ch, count} -> checker sees tagging and order
+            res = {4'(rx[13:8] - 6'(CH_BASE)), conv_count[rx[13:8]]}; // {ch, count} -> checker sees tagging and order
             conv_count[rx[13:8]] = conv_count[rx[13:8]] + 1'b1;
             if (first_conv < 0) first_conv = n_cmd;
           end
@@ -173,7 +176,9 @@ module tb_afe_spi;
     check(id_ok, "chip id INTAN not recognised");
     check(chip_id == 8'd2, "chip id register 63 not read as 2");
     check(regs[4] == 8'hDB, "register 4 (twoscomp, DSP) wrong");
-    check(regs[8] == 8'h16 && regs[12] == 8'h2C && regs[17] == 8'hFF, "bandwidth / power registers wrong");
+    check(regs[8] == 8'h16 && regs[12] == 8'h2C, "bandwidth registers wrong");
+    check({regs[17], regs[16], regs[15], regs[14]} == 32'(((64'(1) << N_CH) - 1) << CH_BASE),
+          $sformatf("amplifier power registers %02x %02x %02x %02x", regs[14], regs[15], regs[16], regs[17]));
     check(cal_at > 0 && t_cal - t_last_write >= 100_000.0, "CALIBRATE less than 100 us after the last WRITE");
     check(first_conv - cal_at > 9, "fewer than 9 dummy commands after CALIBRATE");
     check(min_cs_high >= 154.0, $sformatf("CS high time %0.1f ns < 154 ns", min_cs_high));

@@ -4,7 +4,8 @@ module afe_spi_master #(
   parameter int CLKS_PER_FRAME = 600, // 12 MHz / 20 kS/s
   parameter int CS_HIGH_CLKS = 2, // >= 154 ns at 12 MHz
   parameter int CAL_WAIT_CLKS = 1300, // >= 100 us between register writes and CALIBRATE
-  parameter bit LOW_RATE = 1 // total rate <= 350 kS/s (16 ch) -> low-power biases, else datasheet defaults
+  parameter bit LOW_RATE = 1, // total rate <= 350 kS/s (16 ch) -> low-power biases, else datasheet defaults
+  parameter int CH_BASE = 0 // first amplifier used (RHD2132 on the implant: 8..23), the others are powered down
 )(
 
   input logic clk,
@@ -78,6 +79,12 @@ module afe_spi_master #(
   logic [4:0] ph0, ph1;
   logic [7:0] reg_data;
 
+  function automatic logic [7:0] amp_power(input logic [2:0] g);
+    for (int b = 0; b < 8; b++) begin
+      amp_power[b] = (8 * int'(g) + b >= CH_BASE) && (8 * int'(g) + b < CH_BASE + N_CH);
+    end
+  endfunction
+
   function automatic logic [7:0] init_reg(input logic [4:0] r);
     case (r)
       5'd0: init_reg = 8'hDE; // ADC reference / comparator settings (datasheet default)
@@ -94,7 +101,7 @@ module afe_spi_master #(
       5'd11: init_reg = 8'h80;
       5'd12: init_reg = 8'h2C; // lower cutoff 1.0 Hz
       5'd13: init_reg = 8'h86;
-      default: init_reg = 8'hFF; // 14..17: amplifiers powered
+      default: init_reg = amp_power(3'(r - 5'd14)); // 14..17: amplifiers 8(r-14)..8(r-14)+7
     endcase
   endfunction
 
@@ -144,12 +151,12 @@ module afe_spi_master #(
     if (run && zf) begin
       case (zw)
         2'd0: cmd = {2'b10, 6'd5, zon_q ? {2'b01, 1'b0, zscale_q, 1'b0, zpol_q, 1'b1} : 8'h00}; // off: register 5 back to 00
-        2'd1: cmd = {2'b10, 6'd7, 8'(zch_q)};
+        2'd1: cmd = {2'b10, 6'd7, 8'(6'(zch_q) + 6'(CH_BASE))};
         2'd2: cmd = {2'b10, 6'd6, dac_sine(zph)};
-        default: cmd = {2'b00, 6'(zch_q), 8'h00};
+        default: cmd = {2'b00, 6'(zch_q) + 6'(CH_BASE), 8'h00};
       endcase
     end else if (run) begin
-      cmd = {2'b00, 6'(ch), 8'h00}; // CONVERT(ch), H = 0
+      cmd = {2'b00, 6'(ch) + 6'(CH_BASE), 8'h00}; // CONVERT(ch), H = 0
     end else if (pc >= P_WRITE && pc < P_CAL) begin
       cmd = {2'b10, (pc - P_WRITE), init_reg(5'(pc - P_WRITE))};
     end else if (pc == P_CAL) begin
@@ -316,7 +323,7 @@ module afe_spi_master #(
           dropped <= (dropped != '1) ? dropped + 1'b1 : dropped;
         end else begin
           m_valid <= 1'b1;
-          m_chan <= CH_W'(arg1);
+          m_chan <= CH_W'(arg1 - 6'(CH_BASE));
           m_data <= rx_sh;
           m_z <= kind1 == K_ZCONV;
           m_ph <= ph1;

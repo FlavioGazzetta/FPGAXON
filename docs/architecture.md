@@ -30,6 +30,8 @@ After reset the master runs the power-up program:
 
 It then sends one `CONVERT(0..15)` burst per frame tick (or an impedance-test frame, see below). Each received word is tagged with the command that produced it, so channels 14 and 15 of one frame arrive at the start of the next without being mislabelled. One transaction is 37 clocks, so a 16-channel scan is 592 of the 600 clocks per frame at 12 MHz.
 
+With `CH_BASE` set, the scan converts amplifiers `CH_BASE` .. `CH_BASE + N_CH - 1` and powers only those (registers 14 to 17). The implant board uses this: it has an RHD2132 (32 unipolar amplifiers, one shared reference) with the 16 electrodes on amplifiers 8 to 23, whose pins face the lead (`CH_BASE = 8`, `make synth_implant` with `syn/implant.pcf`, see [hardware/implant](../hardware/implant)). `make spi` tests both settings.
+
 ## Recording core
 
 ### Common-average reference (`rtl/dsp/car.sv`)

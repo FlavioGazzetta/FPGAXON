@@ -2,7 +2,8 @@ module fpgaxon_top #(
   parameter int N_CH = 16,
   parameter int CH_W = $clog2(N_CH),
   parameter int CLK_MHZ = N_CH > 16 ? 24 : 12,
-  parameter int BAUD_DIV = CLK_MHZ // clocks per UART bit: CLK_MHZ -> 1 Mbaud
+  parameter int BAUD_DIV = CLK_MHZ, // clocks per UART bit: CLK_MHZ -> 1 Mbaud
+  parameter int CH_BASE = 0 // first front-end amplifier (8 on the implant board's RHD2132)
 )(
 
   input logic clk, // 12 MHz oscillator
@@ -97,7 +98,8 @@ module fpgaxon_top #(
     .CH_W(CH_W),
     .CLKS_PER_FRAME(CLKS_PER_FRAME),
     .CAL_WAIT_CLKS(CLK_MHZ * 110),
-    .LOW_RATE(N_CH <= 16)
+    .LOW_RATE(N_CH <= 16),
+    .CH_BASE(CH_BASE)
   ) afe (
     .clk(clk_sys),
     .rst_n(rst_n),
