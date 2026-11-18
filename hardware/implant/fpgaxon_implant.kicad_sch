@@ -5572,7 +5572,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "fpgaxon:RHD2216"
+		(symbol "fpgaxon:RHD2132"
 			(exclude_from_sim no)
 			(in_bom yes)
 			(on_board yes)
@@ -5584,7 +5584,7 @@
 					)
 				)
 			)
-			(property "Value" "RHD2216"
+			(property "Value" "RHD2132"
 				(at 0 41.91 0)
 				(effects
 					(font
@@ -5610,7 +5610,7 @@
 				)
 				(hide yes)
 			)
-			(property "Description" "Intan RHD2216, 16 differential amplifiers + 16-bit ADC, SPI, 56-pin QFN 8x8"
+			(property "Description" "Intan RHD2132, 32 unipolar amplifiers + 16-bit ADC, SPI, 56-pin QFN 8x8"
 				(at 0 0 0)
 				(effects
 					(font
@@ -5619,7 +5619,7 @@
 				)
 				(hide yes)
 			)
-			(symbol "RHD2216_0_1"
+			(symbol "RHD2132_0_1"
 				(rectangle
 					(start -15.24 40.64)
 					(end 15.24 -43.18)
@@ -5632,7 +5632,7 @@
 					)
 				)
 			)
-			(symbol "RHD2216_1_1"
+			(symbol "RHD2132_1_1"
 				(pin power_in line
 					(at -17.78 38.1 0)
 					(length 2.54)
@@ -5975,10 +5975,10 @@
 						)
 					)
 				)
-				(pin power_in line
+				(pin input line
 					(at -17.78 -10.16 0)
 					(length 2.54)
-					(name "GND"
+					(name "ref_elec"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6086,7 +6086,7 @@
 				(pin input line
 					(at 17.78 38.1 180)
 					(length 2.54)
-					(name "in0+"
+					(name "in0"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6104,7 +6104,7 @@
 				(pin input line
 					(at 17.78 35.56 180)
 					(length 2.54)
-					(name "in0-"
+					(name "in1"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6122,7 +6122,7 @@
 				(pin input line
 					(at 17.78 33.02 180)
 					(length 2.54)
-					(name "in1+"
+					(name "in2"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6140,7 +6140,7 @@
 				(pin input line
 					(at 17.78 30.48 180)
 					(length 2.54)
-					(name "in1-"
+					(name "in3"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6158,7 +6158,7 @@
 				(pin input line
 					(at 17.78 27.94 180)
 					(length 2.54)
-					(name "in2+"
+					(name "in4"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6176,7 +6176,7 @@
 				(pin input line
 					(at 17.78 25.4 180)
 					(length 2.54)
-					(name "in2-"
+					(name "in5"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6194,7 +6194,7 @@
 				(pin input line
 					(at 17.78 22.86 180)
 					(length 2.54)
-					(name "in3+"
+					(name "in6"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6212,7 +6212,7 @@
 				(pin input line
 					(at 17.78 20.32 180)
 					(length 2.54)
-					(name "in3-"
+					(name "in7"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6230,7 +6230,7 @@
 				(pin input line
 					(at 17.78 17.78 180)
 					(length 2.54)
-					(name "in4+"
+					(name "in8"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6248,7 +6248,7 @@
 				(pin input line
 					(at 17.78 15.24 180)
 					(length 2.54)
-					(name "in4-"
+					(name "in9"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6266,7 +6266,7 @@
 				(pin input line
 					(at 17.78 12.7 180)
 					(length 2.54)
-					(name "in5+"
+					(name "in10"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6284,7 +6284,7 @@
 				(pin input line
 					(at 17.78 10.16 180)
 					(length 2.54)
-					(name "in5-"
+					(name "in11"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6302,7 +6302,7 @@
 				(pin input line
 					(at 17.78 7.62 180)
 					(length 2.54)
-					(name "in6+"
+					(name "in12"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6320,7 +6320,7 @@
 				(pin input line
 					(at 17.78 5.08 180)
 					(length 2.54)
-					(name "in6-"
+					(name "in13"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6338,7 +6338,7 @@
 				(pin input line
 					(at 17.78 2.54 180)
 					(length 2.54)
-					(name "in7+"
+					(name "in14"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6356,7 +6356,7 @@
 				(pin input line
 					(at 17.78 0 180)
 					(length 2.54)
-					(name "in7-"
+					(name "in15"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6374,7 +6374,7 @@
 				(pin input line
 					(at 17.78 -2.54 180)
 					(length 2.54)
-					(name "in8+"
+					(name "in16"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6392,7 +6392,7 @@
 				(pin input line
 					(at 17.78 -5.08 180)
 					(length 2.54)
-					(name "in8-"
+					(name "in17"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6410,7 +6410,7 @@
 				(pin input line
 					(at 17.78 -7.62 180)
 					(length 2.54)
-					(name "in9+"
+					(name "in18"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6428,7 +6428,7 @@
 				(pin input line
 					(at 17.78 -10.16 180)
 					(length 2.54)
-					(name "in9-"
+					(name "in19"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6446,7 +6446,7 @@
 				(pin input line
 					(at 17.78 -12.7 180)
 					(length 2.54)
-					(name "in10+"
+					(name "in20"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6464,7 +6464,7 @@
 				(pin input line
 					(at 17.78 -15.24 180)
 					(length 2.54)
-					(name "in10-"
+					(name "in21"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6482,7 +6482,7 @@
 				(pin input line
 					(at 17.78 -17.78 180)
 					(length 2.54)
-					(name "in11+"
+					(name "in22"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6500,7 +6500,7 @@
 				(pin input line
 					(at 17.78 -20.32 180)
 					(length 2.54)
-					(name "in11-"
+					(name "in23"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6518,7 +6518,7 @@
 				(pin input line
 					(at 17.78 -22.86 180)
 					(length 2.54)
-					(name "in12+"
+					(name "in24"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6536,7 +6536,7 @@
 				(pin input line
 					(at 17.78 -25.4 180)
 					(length 2.54)
-					(name "in12-"
+					(name "in25"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6554,7 +6554,7 @@
 				(pin input line
 					(at 17.78 -27.94 180)
 					(length 2.54)
-					(name "in13+"
+					(name "in26"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6572,7 +6572,7 @@
 				(pin input line
 					(at 17.78 -30.48 180)
 					(length 2.54)
-					(name "in13-"
+					(name "in27"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6590,7 +6590,7 @@
 				(pin input line
 					(at 17.78 -33.02 180)
 					(length 2.54)
-					(name "in14+"
+					(name "in28"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6608,7 +6608,7 @@
 				(pin input line
 					(at 17.78 -35.56 180)
 					(length 2.54)
-					(name "in14-"
+					(name "in29"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6626,7 +6626,7 @@
 				(pin input line
 					(at 17.78 -38.1 180)
 					(length 2.54)
-					(name "in15+"
+					(name "in30"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6644,7 +6644,7 @@
 				(pin input line
 					(at 17.78 -40.64 180)
 					(length 2.54)
-					(name "in15-"
+					(name "in31"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -6783,7 +6783,7 @@
 		)
 	)
 	(symbol
-		(lib_id "fpgaxon:RHD2216")
+		(lib_id "fpgaxon:RHD2132")
 		(at 73.66 81.28 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -6799,7 +6799,7 @@
 				)
 			)
 		)
-		(property "Value" "RHD2216"
+		(property "Value" "RHD2132"
 			(at 73.66 33.14 0)
 			(effects
 				(font
@@ -6816,7 +6816,7 @@
 			)
 			(hide yes)
 		)
-		(property "Description" "Intan 16-ch differential amplifier + ADC"
+		(property "Description" "Intan 32-ch amplifier + ADC, 16 used"
 			(at 73.66 81.28 0)
 			(effects
 				(font
@@ -7172,7 +7172,7 @@
 		)
 		(uuid "8617b60c-5121-5e5d-9c6a-2a3daaca866c")
 	)
-	(global_label "GND"
+	(global_label "REF"
 		(shape passive)
 		(at 55.88 91.44 180)
 		(effects
@@ -7238,95 +7238,39 @@
 		)
 		(uuid "67c98d04-e8d4-5a30-bf2d-84600b0a0112")
 	)
+	(no_connect
+		(at 91.44 43.18)
+		(uuid "5a7d8406-6753-5ebe-9caf-56825aecc231")
+	)
+	(no_connect
+		(at 91.44 45.72)
+		(uuid "f11a0519-5c37-59ca-a41a-288edad16e8f")
+	)
+	(no_connect
+		(at 91.44 48.26)
+		(uuid "196493dd-7a75-5496-aa6c-c44b1da96dad")
+	)
+	(no_connect
+		(at 91.44 50.8)
+		(uuid "b87f395b-1853-5a0d-9ada-6cf9373043aa")
+	)
+	(no_connect
+		(at 91.44 53.34)
+		(uuid "3d9e07cb-c6f1-50c4-9db5-0bd79fcc4576")
+	)
+	(no_connect
+		(at 91.44 55.88)
+		(uuid "5cdd317a-bac6-5df3-b097-ddecce28c86d")
+	)
+	(no_connect
+		(at 91.44 58.42)
+		(uuid "e847d3ad-f86d-5b1c-b8f0-7b3570d6ddc9")
+	)
+	(no_connect
+		(at 91.44 60.96)
+		(uuid "601105ba-64bd-5dc4-b4ae-b2e6c37b2750")
+	)
 	(global_label "E0"
-		(shape passive)
-		(at 91.44 43.18 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "334dc9c1-6ab4-5f3e-a825-e4a879e4a770")
-	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 45.72 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "a421cda3-c336-5f9d-8ab3-ad55fc8108d5")
-	)
-	(global_label "E1"
-		(shape passive)
-		(at 91.44 48.26 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "6af9eb63-6df8-5088-921c-50e7058c48bf")
-	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 50.8 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "87898081-564b-563c-a5a1-3e5e65389b70")
-	)
-	(global_label "E2"
-		(shape passive)
-		(at 91.44 53.34 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "251808fe-99ec-5d24-97a7-67dfe693afd4")
-	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 55.88 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "78aaff10-621d-5849-8d08-7e7686226564")
-	)
-	(global_label "E3"
-		(shape passive)
-		(at 91.44 58.42 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "4171c528-52db-531d-b110-34be44633dfd")
-	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 60.96 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "e91d04b3-5075-5601-9744-157544939f53")
-	)
-	(global_label "E4"
 		(shape passive)
 		(at 91.44 63.5 0)
 		(effects
@@ -7337,7 +7281,7 @@
 		)
 		(uuid "de83564b-caaf-566f-bd93-a95fe7806505")
 	)
-	(global_label "REF"
+	(global_label "E1"
 		(shape passive)
 		(at 91.44 66.04 0)
 		(effects
@@ -7348,7 +7292,7 @@
 		)
 		(uuid "50bbdbb3-023a-5634-b774-6820bb739bd1")
 	)
-	(global_label "E5"
+	(global_label "E2"
 		(shape passive)
 		(at 91.44 68.58 0)
 		(effects
@@ -7359,7 +7303,7 @@
 		)
 		(uuid "56f88f0e-a732-5a75-a59b-2184d2aa9f56")
 	)
-	(global_label "REF"
+	(global_label "E3"
 		(shape passive)
 		(at 91.44 71.12 0)
 		(effects
@@ -7370,7 +7314,7 @@
 		)
 		(uuid "cfb6f315-8889-58a0-890c-0b806322e3d9")
 	)
-	(global_label "E6"
+	(global_label "E4"
 		(shape passive)
 		(at 91.44 73.66 0)
 		(effects
@@ -7381,7 +7325,7 @@
 		)
 		(uuid "df250a11-50e0-527c-a26e-7e7e5b83f2df")
 	)
-	(global_label "REF"
+	(global_label "E5"
 		(shape passive)
 		(at 91.44 76.2 0)
 		(effects
@@ -7392,7 +7336,7 @@
 		)
 		(uuid "7949efe6-4e44-5636-a0fc-3a69ba9660a8")
 	)
-	(global_label "E7"
+	(global_label "E6"
 		(shape passive)
 		(at 91.44 78.74 0)
 		(effects
@@ -7403,7 +7347,7 @@
 		)
 		(uuid "48c61b40-f618-5675-bd16-437f1e8ebf93")
 	)
-	(global_label "REF"
+	(global_label "E7"
 		(shape passive)
 		(at 91.44 81.28 0)
 		(effects
@@ -7425,7 +7369,7 @@
 		)
 		(uuid "a8982c3d-dda4-5a93-ae5c-50a3397e5541")
 	)
-	(global_label "REF"
+	(global_label "E9"
 		(shape passive)
 		(at 91.44 86.36 0)
 		(effects
@@ -7436,7 +7380,7 @@
 		)
 		(uuid "1a85ca35-9454-54b9-8a83-b8a05560cd87")
 	)
-	(global_label "E9"
+	(global_label "E10"
 		(shape passive)
 		(at 91.44 88.9 0)
 		(effects
@@ -7447,7 +7391,7 @@
 		)
 		(uuid "aaaeb1c4-eb25-50bd-b35e-28fd37d3ae8c")
 	)
-	(global_label "REF"
+	(global_label "E11"
 		(shape passive)
 		(at 91.44 91.44 0)
 		(effects
@@ -7458,7 +7402,7 @@
 		)
 		(uuid "cbe850c3-e154-5e3f-a91d-30e8e65e2ef8")
 	)
-	(global_label "E10"
+	(global_label "E12"
 		(shape passive)
 		(at 91.44 93.98 0)
 		(effects
@@ -7469,7 +7413,7 @@
 		)
 		(uuid "2995317b-f65f-5791-964c-d0687cba6473")
 	)
-	(global_label "REF"
+	(global_label "E13"
 		(shape passive)
 		(at 91.44 96.52 0)
 		(effects
@@ -7480,7 +7424,7 @@
 		)
 		(uuid "a001ff0a-fdd7-5de8-b949-2975bd6f6a88")
 	)
-	(global_label "E11"
+	(global_label "E14"
 		(shape passive)
 		(at 91.44 99.06 0)
 		(effects
@@ -7491,7 +7435,7 @@
 		)
 		(uuid "bc679154-61be-542a-87e8-c5c8938905f7")
 	)
-	(global_label "REF"
+	(global_label "E15"
 		(shape passive)
 		(at 91.44 101.6 0)
 		(effects
@@ -7502,93 +7446,37 @@
 		)
 		(uuid "b71b2fa4-2ed3-5f5f-a19e-449a69f6b353")
 	)
-	(global_label "E12"
-		(shape passive)
-		(at 91.44 104.14 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "d4e51b7d-24d5-578f-a699-a00ab8ffa5a5")
+	(no_connect
+		(at 91.44 104.14)
+		(uuid "8fbd95e5-c8ee-5ba8-82d4-e69d779c45be")
 	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 106.68 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "f2de8cd7-1e3e-5759-8b23-4048b486e4e5")
+	(no_connect
+		(at 91.44 106.68)
+		(uuid "5193d86c-a947-5b4d-a851-ae75783921e5")
 	)
-	(global_label "E13"
-		(shape passive)
-		(at 91.44 109.22 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "fac287e8-eaff-56a3-81ff-2e5c2b4bda58")
+	(no_connect
+		(at 91.44 109.22)
+		(uuid "c4ea893b-2194-5fef-a647-bd052c1dea0a")
 	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 111.76 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "8a42b229-7216-553c-9a9d-1c97b72a22e6")
+	(no_connect
+		(at 91.44 111.76)
+		(uuid "43ab0a81-f8db-544f-9bdc-bf846b030b8e")
 	)
-	(global_label "E14"
-		(shape passive)
-		(at 91.44 114.3 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "30509c4d-82bd-5abf-bd68-de213a4c8b54")
+	(no_connect
+		(at 91.44 114.3)
+		(uuid "66c5bda2-e111-550d-a171-a0a4006e452c")
 	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 116.84 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "c3b6d63d-9f21-5fa5-a16d-d5c40a69e1ac")
+	(no_connect
+		(at 91.44 116.84)
+		(uuid "04cadc66-234f-52ec-992e-13a061743289")
 	)
-	(global_label "E15"
-		(shape passive)
-		(at 91.44 119.38 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "2fae7fe7-0045-5eaa-a50f-aa33dcc04ee2")
+	(no_connect
+		(at 91.44 119.38)
+		(uuid "b6689d55-290e-5e9b-8227-bb5bc80f6e3d")
 	)
-	(global_label "REF"
-		(shape passive)
-		(at 91.44 121.92 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "702bb954-5ae5-5b34-9ad4-f4056cf7e422")
+	(no_connect
+		(at 91.44 121.92)
+		(uuid "6055cfef-9fc2-5233-b744-3d0119290535")
 	)
 	(symbol
 		(lib_id "FPGA_Lattice:ICE40UP5K-SG48ITR")
@@ -7885,16 +7773,9 @@
 			)
 		)
 	)
-	(global_label "UART_N2F"
-		(shape passive)
-		(at 220.98 60.96 180)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify right)
-		)
-		(uuid "69779c05-2d0e-5c79-9de1-10655abae774")
+	(no_connect
+		(at 220.98 60.96)
+		(uuid "48724e11-2316-5b08-8d2c-a1ab04fb939b")
 	)
 	(global_label "CDONE"
 		(shape passive)
@@ -7918,7 +7799,7 @@
 		)
 		(uuid "2ae65ff8-4fed-50dc-b636-2a4ddba36e6b")
 	)
-	(global_label "UART_F2N"
+	(global_label "AFE_MISO"
 		(shape passive)
 		(at 220.98 63.5 180)
 		(effects
@@ -7929,7 +7810,7 @@
 		)
 		(uuid "facbdc0a-e77c-59aa-93a2-5485b6cbade1")
 	)
-	(global_label "FPGA_RST_N"
+	(global_label "AFE_MOSI"
 		(shape passive)
 		(at 220.98 66.04 180)
 		(effects
@@ -7940,13 +7821,27 @@
 		)
 		(uuid "fe438a15-f3ec-5b1e-adb2-a3d4663c2902")
 	)
-	(no_connect
-		(at 220.98 68.58)
-		(uuid "e6af151c-8c31-5acf-9433-f0fd407c8850")
+	(global_label "AFE_SCLK"
+		(shape passive)
+		(at 220.98 68.58 180)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify right)
+		)
+		(uuid "5e3408f3-4b7c-5bd5-90de-91c4bfb50d5d")
 	)
-	(no_connect
-		(at 220.98 71.12)
-		(uuid "75235c23-191d-5f44-9752-1b6f4c96631b")
+	(global_label "AFE_CS_N"
+		(shape passive)
+		(at 220.98 71.12 180)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify right)
+		)
+		(uuid "3052c2bb-a9cf-5c36-ba32-bbc6c5f7ef1a")
 	)
 	(no_connect
 		(at 220.98 76.2)
@@ -8113,7 +8008,7 @@
 		)
 		(uuid "b87e7f08-c8f8-556c-b2d7-17b2fe8f304b")
 	)
-	(global_label "AFE_SCLK"
+	(global_label "UART_F2N"
 		(shape passive)
 		(at 307.34 68.58 180)
 		(effects
@@ -8124,11 +8019,18 @@
 		)
 		(uuid "2e387160-0bf1-5b18-94f8-88d314eaa8f1")
 	)
-	(no_connect
-		(at 307.34 73.66)
-		(uuid "ca072e37-43f0-56f1-9466-a311c87e9d97")
+	(global_label "UART_N2F"
+		(shape passive)
+		(at 307.34 73.66 180)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify right)
+		)
+		(uuid "e4e4faf5-763b-5a3b-a548-aa4f65b9499f")
 	)
-	(global_label "AFE_CS_N"
+	(global_label "FPGA_RST_N"
 		(shape passive)
 		(at 307.34 71.12 180)
 		(effects
@@ -8143,31 +8045,17 @@
 		(at 307.34 60.96)
 		(uuid "b809b4fd-3b3b-537f-aedf-5195c9279013")
 	)
-	(global_label "AFE_MISO"
-		(shape passive)
-		(at 307.34 66.04 180)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify right)
-		)
-		(uuid "de012181-2a4c-571e-a701-490f3fb8b4d3")
+	(no_connect
+		(at 307.34 66.04)
+		(uuid "5b44255d-72dd-5d41-a513-a7602d5225db")
 	)
 	(no_connect
 		(at 307.34 55.88)
 		(uuid "a73ba265-4864-518c-adae-01b1705ede0a")
 	)
-	(global_label "AFE_MOSI"
-		(shape passive)
-		(at 307.34 58.42 180)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify right)
-		)
-		(uuid "c6bdd74c-f16e-5198-84b8-b1e3ad59941d")
+	(no_connect
+		(at 307.34 58.42)
+		(uuid "623a4f99-1d2a-5071-8ec5-e7cf2be7a1b6")
 	)
 	(no_connect
 		(at 307.34 63.5)
@@ -8539,42 +8427,21 @@
 		(at 101.6 162.56)
 		(uuid "1bc9a422-0a96-54b3-b52b-f0e592f51f66")
 	)
-	(global_label "FPGA_RST_N"
-		(shape passive)
-		(at 101.6 165.1 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "c92d8666-a621-53e6-b03f-e6cda1b448e5")
+	(no_connect
+		(at 101.6 165.1)
+		(uuid "f1697d7b-f37d-5483-9fd2-47979bdeee9a")
 	)
-	(global_label "UART_N2F"
-		(shape passive)
-		(at 101.6 167.64 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "0a72e05e-03f0-5f02-b75f-ec3f21da597a")
+	(no_connect
+		(at 101.6 167.64)
+		(uuid "107cb672-3209-59d6-a736-41bd7f5b918e")
 	)
 	(no_connect
 		(at 101.6 170.18)
 		(uuid "998ed937-ff75-58ed-b7f2-89c588995b0e")
 	)
-	(global_label "UART_F2N"
-		(shape passive)
-		(at 101.6 172.72 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "13224170-2b59-540c-9317-02892219f901")
+	(no_connect
+		(at 101.6 172.72)
+		(uuid "3b051ac7-e96a-5906-96f8-3dd58c2bcbc8")
 	)
 	(no_connect
 		(at 101.6 175.26)
@@ -8595,7 +8462,7 @@
 		)
 		(uuid "c1bc4177-bc27-5a8e-b739-7f87b43a0a30")
 	)
-	(global_label "CFG_SCK"
+	(global_label "UART_N2F"
 		(shape passive)
 		(at 101.6 180.34 0)
 		(effects
@@ -8606,7 +8473,7 @@
 		)
 		(uuid "58f593c0-4c8f-56b0-9e01-a22ee492338f")
 	)
-	(global_label "CFG_MOSI"
+	(global_label "UART_F2N"
 		(shape passive)
 		(at 101.6 182.88 0)
 		(effects
@@ -8617,7 +8484,7 @@
 		)
 		(uuid "e0036c68-87c9-55cc-85a7-453686c8767f")
 	)
-	(global_label "CFG_MISO"
+	(global_label "FPGA_RST_N"
 		(shape passive)
 		(at 101.6 185.42 0)
 		(effects
@@ -8628,53 +8495,32 @@
 		)
 		(uuid "f53bbc0c-fcc3-5387-93e3-ef1aa9cc9c91")
 	)
-	(global_label "CFG_SS_N"
-		(shape passive)
-		(at 101.6 187.96 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "90641552-684c-5c89-bced-9962fa01d34d")
+	(no_connect
+		(at 101.6 187.96)
+		(uuid "3bc9e210-339f-5a89-88c8-bf0761e65291")
 	)
-	(global_label "CRESET_N"
-		(shape passive)
-		(at 101.6 190.5 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "dcb587f2-61b0-5454-b978-72538f5195f5")
+	(no_connect
+		(at 101.6 190.5)
+		(uuid "d19d8df2-14c2-5067-abe9-dda51a3d89e8")
 	)
-	(global_label "CDONE"
-		(shape passive)
-		(at 101.6 193.04 0)
-		(effects
-			(font
-				(size 1 1)
-			)
-			(justify left)
-		)
-		(uuid "37b5bf5a-38e6-59bc-b30b-80617c0c5c1d")
+	(no_connect
+		(at 101.6 193.04)
+		(uuid "5722b65e-cee9-57ae-8c0d-355b5b31f212")
+	)
+	(no_connect
+		(at 101.6 195.58)
+		(uuid "09afb286-33e8-5818-a6f0-2052d4a352d2")
 	)
 	(global_label "OSC_OE"
 		(shape passive)
-		(at 101.6 195.58 0)
+		(at 101.6 198.12 0)
 		(effects
 			(font
 				(size 1 1)
 			)
 			(justify left)
 		)
-		(uuid "07e7f6dc-653c-5531-b32f-cbead39ec3b1")
-	)
-	(no_connect
-		(at 101.6 198.12)
-		(uuid "0215aff1-9ee3-5324-bcde-18864d9277a7")
+		(uuid "fb3cf08c-59bf-58ea-b0ea-09b26cf4aa74")
 	)
 	(no_connect
 		(at 101.6 200.66)
@@ -8799,29 +8645,71 @@
 		)
 		(uuid "adda44d3-2721-507b-801e-73eb8de7bdab")
 	)
-	(no_connect
-		(at 101.6 213.36)
-		(uuid "1b06149b-972a-5673-a91f-6d1a2008f234")
+	(global_label "CFG_MOSI"
+		(shape passive)
+		(at 101.6 213.36 0)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify left)
+		)
+		(uuid "b1d4dbdc-b2c9-5afe-9b0e-c12376f71f17")
 	)
-	(no_connect
-		(at 101.6 215.9)
-		(uuid "efcc978e-b899-5736-9cd6-898644e69535")
+	(global_label "CFG_SS_N"
+		(shape passive)
+		(at 101.6 215.9 0)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify left)
+		)
+		(uuid "14b173f6-fb85-572e-add6-5c8126a38172")
 	)
-	(no_connect
-		(at 101.6 218.44)
-		(uuid "fdf9d376-0217-508c-b827-dd79cd84c6b7")
+	(global_label "CFG_SCK"
+		(shape passive)
+		(at 101.6 218.44 0)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify left)
+		)
+		(uuid "90e42650-f325-5e9e-ae65-d7dcedb22b6c")
 	)
-	(no_connect
-		(at 101.6 220.98)
-		(uuid "56f24cad-ac1a-541b-a4ec-e92210d2b527")
+	(global_label "CFG_MISO"
+		(shape passive)
+		(at 101.6 220.98 0)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify left)
+		)
+		(uuid "81b83092-e312-5528-93a1-434db2711d91")
 	)
-	(no_connect
-		(at 101.6 223.52)
-		(uuid "44daef49-23f4-556b-bba7-7baf0e6def6e")
+	(global_label "CRESET_N"
+		(shape passive)
+		(at 101.6 223.52 0)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify left)
+		)
+		(uuid "5778ab9b-72e5-53f9-9dae-60026f384ccd")
 	)
-	(no_connect
-		(at 101.6 226.06)
-		(uuid "79023db0-2d0d-5d07-98d8-d26af9258b62")
+	(global_label "CDONE"
+		(shape passive)
+		(at 101.6 226.06 0)
+		(effects
+			(font
+				(size 1 1)
+			)
+			(justify left)
+		)
+		(uuid "f1496243-a234-5fb3-8191-ba73885b93bd")
 	)
 	(no_connect
 		(at 101.6 228.6)

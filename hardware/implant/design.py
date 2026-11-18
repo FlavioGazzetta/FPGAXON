@@ -2,13 +2,11 @@
 (gen_sch.py) and the PCB (gen_pcb.py).
 
 Round 21.5 mm board, 6 layers, inside the 23 mm titanium can:
-  * U1 Intan RHD2216: 16 differential amplifiers + 16-bit ADC, CMOS SPI
-    (LVDS_en low). in0+..in15+ to the 16 electrodes, all in- to the reference
-    electrode. Datasheet: VDD 3.2-3.6 V, ADC_ref 10 nF, auxin tied to VDD when
+  * U1 Intan RHD2132: 32 unipolar amplifiers (16 used) + 16-bit ADC, CMOS SPI
+    (LVDS_en low), one shared reference input. Datasheet: VDD 3.2-3.6 V, ADC_ref 10 nF, auxin tied to VDD when
     unused, VESD to GND, elec_test open (on-chip impedance test), centre pad to GND.
-  * U2 Lattice iCE40UP5K-SG48: the recording core (rtl/). Same pins as the
-    iCEBreaker build (syn/icebreaker.pcf): clk 35, AFE SPI 4/2/47/45, UART 9/6,
-    reset 10. Configured as SPI slave by the nRF52 (no flash: the bitstream lives
+  * U2 Lattice iCE40UP5K-SG48: the recording core (rtl/), pins in syn/implant.pcf,
+    chosen so the AFE, nRF52 and FPGA connections do not cross. Configured as SPI slave by the nRF52 (no flash: the bitstream lives
     in the nRF52's flash and can be updated over BLE).
   * U3 Nordic nRF52832-QFAA: BLE radio, FPGA configuration, battery monitor.
     DC/DC on (10 uH + 15 nH), 32 MHz crystal, LFCLK from the internal RC.
@@ -45,20 +43,25 @@ def res(ref, val, a, b):
 
 
 # ---------------------------------------------------------------- AFE
+# RHD2132: 32 unipolar amplifiers with one shared reference (ref_elec), the usual
+# choice for an array with a common reference. The 16 electrodes use amplifiers
+# 8..23, whose pins (1, 56..43, 42) face the lead; the other 16 are powered down
+# by the FPGA (rtl/afe CH_BASE = 8, bitstream from syn/implant.pcf).
+def rhd2132_in_pin(k):
+    return 9 - k if k <= 8 else 65 - k
+
+
+CH_BASE = 8
 rhd = {"13": "3V3A", "26": "3V3A", "31": "3V3A",
-       "10": "GND", "11": "GND", "12": "GND", "17": "GND", "29": "GND", "57": "GND",
+       "11": "GND", "12": "GND", "17": "GND", "29": "GND", "57": "GND",
        "14": "3V3A", "15": "3V3A", "16": "3V3A",          # auxin1..3 unused -> VDD
        "19": "AFE_CS_N", "21": "AFE_SCLK", "23": "AFE_MOSI", "25": "AFE_MISO",
-       "28": "ADC_REF", "30": "GND", "32": "GND"}          # LVDS_en low, VESD to GND
-# differential inputs: (pin of in+, pin of in-) per channel, from the datasheet pinout
-RHD_IN = {0: (9, 8), 1: (7, 6), 2: (5, 4), 3: (3, 2), 4: (1, 56), 5: (55, 54), 6: (53, 52), 7: (51, 50),
-          8: (49, 48), 9: (47, 46), 10: (45, 44), 11: (43, 42), 12: (41, 40), 13: (39, 38), 14: (37, 36),
-          15: (35, 34)}
-for ch, (pp, pn) in RHD_IN.items():
-    rhd[str(pp)] = f"E{ch}"
-    rhd[str(pn)] = "REF"
-part("U1", "fpgaxon:RHD2216", "RHD2216", "Package_DFN_QFN:QFN-56-1EP_8x8mm_P0.5mm_EP5.6x5.6mm", rhd,
-     "Intan 16-ch differential amplifier + ADC")
+       "28": "ADC_REF", "30": "GND", "32": "GND",          # LVDS_en low, VESD to GND
+       "10": "REF"}                                        # ref_elec
+for ch in range(16):
+    rhd[str(rhd2132_in_pin(CH_BASE + ch))] = f"E{ch}"
+part("U1", "fpgaxon:RHD2132", "RHD2132", "Package_DFN_QFN:QFN-56-1EP_8x8mm_P0.5mm_EP5.6x5.6mm", rhd,
+     "Intan 32-ch amplifier + ADC, 16 used")
 for i, p in enumerate(("13", "26", "31")):
     cap(f"C{1 + i}", "100n", "3V3A")
 cap("C4", "1u", "3V3A", fp=C0402)
@@ -68,8 +71,8 @@ part("FB1", "Device:FerriteBead_Small", "600R@100MHz", "Inductor_SMD:L_0402_1005
 # ---------------------------------------------------------------- FPGA
 fpga = {"1": "3V3", "33": "3V3", "22": "3V3", "24": "3V3",       # VCCIO_2, VCCIO_0, SPI_VCCIO1, VPP_2V5
         "5": "1V2", "30": "1V2", "29": "1V2PLL", "49": "GND",
-        "35": "CLK12", "4": "AFE_CS_N", "2": "AFE_SCLK", "47": "AFE_MOSI", "45": "AFE_MISO",
-        "9": "UART_F2N", "6": "UART_N2F", "10": "FPGA_RST_N",
+        "35": "CLK12", "12": "AFE_CS_N", "11": "AFE_SCLK", "10": "AFE_MOSI", "9": "AFE_MISO",
+        "2": "UART_F2N", "3": "UART_N2F", "4": "FPGA_RST_N",          # syn/implant.pcf
         "7": "CDONE", "8": "CRESET_N",
         "14": "CFG_MISO", "15": "CFG_SCK", "16": "CFG_SS_N", "17": "CFG_MOSI"}
 part("U2", "FPGA_Lattice:ICE40UP5K-SG48ITR", "ICE40UP5K-SG48", "Package_DFN_QFN:QFN-48-1EP_7x7mm_P0.5mm_EP5.6x5.6mm",
@@ -94,9 +97,11 @@ cap("C15", "100n", "3V3")
 nrf = {"13": "3V3", "36": "3V3", "48": "3V3", "31": "GND", "45": "GND", "49": "GND",
        "1": "DEC1", "33": "DEC3", "46": "DEC4", "47": "DCC",
        "34": "XC1", "35": "XC2", "30": "ANT",
-       "4": "VSENSE", "5": "CHG_STAT", "7": "FPGA_RST_N", "8": "UART_N2F", "10": "UART_F2N",
-       "14": "CFG_SCK", "15": "CFG_MOSI", "16": "CFG_MISO", "17": "CFG_SS_N", "18": "CRESET_N",
-       "19": "CDONE", "20": "OSC_OE", "24": "NRST", "25": "SWDCLK", "26": "SWDIO"}
+       "4": "VSENSE", "5": "CHG_STAT", "14": "UART_N2F", "15": "UART_F2N", "16": "FPGA_RST_N",
+       "21": "OSC_OE", "37": "CFG_MOSI", "38": "CFG_SS_N", "39": "CFG_SCK", "40": "CFG_MISO",
+       "41": "CRESET_N", "42": "CDONE", "24": "NRST", "25": "SWDCLK", "26": "SWDIO"}
+# nRF52 GPIOs chosen under the FPGA pins they talk to (P0.11-13 UART/reset,
+# P0.25-30 configuration SPI, CRESET, CDONE, P0.18 oscillator enable)
 part("U3", "MCU_Nordic:nRF52832-QFxx", "nRF52832-QFAA", "Package_DFN_QFN:QFN-48-1EP_6x6mm_P0.4mm_EP4.6x4.6mm",
      nrf, "BLE uplink, FPGA configuration")
 cap("C16", "100n", "3V3")
@@ -158,9 +163,10 @@ PLACE = {
     "U1": (-4.2, 0.0, "F", 0), "U2": (4.6, -0.6, "F", 0), "J1": (-0.4, 7.9, "F", 0),
     "U3": (1.2, 0.8, "B", 0), "AE1": (2.4, -7.8, "B", 0),
     "J2": (-8.8, 0.0, "B", 90), "J3": (1.6, 8.4, "B", 0),
+    "Y1": (6.5, -0.7, "B", 90),                      # beside XC1/XC2 (pins 34, 35)
 }
 TOP = {"C1", "C2", "C3", "C4", "C5", "FB1", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "R1", "C13", "C14",
-       "R2", "R3", "U7", "C15"}
+       "R2", "R3", "U6", "C31"}
 AUTO_SIDE = {p["ref"]: ("F" if p["ref"] in TOP else "B") for p in PARTS if p["ref"] not in PLACE}
 BOARD_D = 21.5
 
@@ -176,7 +182,9 @@ NEAR = {
     "C23": ("Y1", "3"), "L3": ("U3", "30"), "C24": ("U3", "30"), "C25": ("AE1", "1"),
     "R4": ("U3", "4"), "R5": ("U3", "4"), "C26": ("U3", "4"), "R6": ("U3", "5"),
     "D1": ("J2", "3"), "D2": ("D1", "2"), "C27": ("D1", "2"), "U4": ("D1", "2"), "R7": ("U4", "8"),
-    "C28": ("U4", "3"), "U5": ("U4", "3"), "C29": ("U5", "1"), "C30": ("U5", "5"), "U6": ("U5", "5"),
+    "C28": ("U4", "3"), "U5": ("U4", "3"), "C29": ("U5", "1"), "C30": ("U5", "5"), "U6": ("U2", "5"),
     "C31": ("U6", "5"),
 }
 RF_PARTS = {"L3", "C24", "C25", "AE1"}
+# clear ring (mm) kept around fine-pitch parts so their pins can fan out
+ESCAPE = {"U1": 0.5, "U2": 0.5, "U3": 0.6, "U4": 0.4, "Y1": 0.3}

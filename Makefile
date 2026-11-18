@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort formal crossday check32 synth32 top32 zcheck pcb test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal crossday check32 synth32 synth_implant top32 zcheck pcb test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -39,6 +39,8 @@ check: rtl
 spi:
 	$(call vbuild,tb_afe_spi,tb/tb_afe_spi.sv rtl/afe/afe_spi_master.sv)
 	$(OUT)/obj_tb_afe_spi/tb_afe_spi
+	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module tb_afe_spi -GCH_BASE=8 -Mdir $(OUT)/obj_tb_afe_spi8 -o tb_afe_spi8 tb/tb_afe_spi.sv rtl/afe/afe_spi_master.sv
+	$(OUT)/obj_tb_afe_spi8/tb_afe_spi8
 
 uart:
 	$(call vbuild,tb_uart_tx,tb/tb_uart_tx.sv rtl/link/uart_tx.sv)
@@ -79,9 +81,18 @@ top: $(OUT)/samples.hex
 	$(OUT)/obj_tb_top/tb_top +in=$(OUT)/downlink.hex +out=$(OUT)/top_out.hex
 	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --check $(OUT)/top_out.hex
 
+# bitstream for the implant board: RHD2132 amplifiers 8..23, pins from syn/implant.pcf
+synth_implant: $(TOP_RTL) syn/implant.pcf
+	@mkdir -p $(BUILD)
+	yosys -q -l $(BUILD)/yosys_implant.log -p "read_verilog -sv $(TOP_RTL); chparam -set CH_BASE 8 fpgaxon_top; synth_ice40 -dsp -top fpgaxon_top -json $(BUILD)/implant.json"
+	nextpnr-ice40 --up5k --package sg48 --freq 12 --json $(BUILD)/implant.json --pcf syn/implant.pcf \
+	  --asc $(BUILD)/implant.asc --log $(BUILD)/nextpnr_implant.log -q
+	@grep -E "Max frequency|ICESTORM_LC|ICESTORM_RAM|ICESTORM_DSP" $(BUILD)/nextpnr_implant.log | tail -4
+	icepack $(BUILD)/implant.asc $(BUILD)/implant.bin
+
 # implant PCB: schematic + board from hardware/implant/design.py, then ERC and DRC
 pcb:
-	cd hardware/implant && $(PY) gen_sch.py && $(PY) gen_pcb.py 2>&1 | grep -v assert
+	cd hardware/implant && $(PY) gen_sch.py && ./route_check.sh
 	kicad-cli sch erc -o $(OUT)/erc.rpt hardware/implant/fpgaxon_implant.kicad_sch
 	kicad-cli sch export pdf -o hardware/implant/fpgaxon_implant_schematic.pdf hardware/implant/fpgaxon_implant.kicad_sch
 	kicad-cli pcb drc --schematic-parity -o $(OUT)/drc.rpt hardware/implant/fpgaxon_implant.kicad_pcb

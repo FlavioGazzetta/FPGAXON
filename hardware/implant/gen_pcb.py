@@ -154,6 +154,8 @@ def main():
         bb = crt(fps[ref], side)
         if not inside(bb, 0.2):
             print(f"warning: {ref} reaches past the board edge")
+        if ref in design.ESCAPE:                      # keep a ring clear for the fine-pitch fan-out
+            bb.Inflate(mm(design.ESCAPE[ref]))
         placed[side].append(bb)
     order = sorted(design.AUTO_SIDE, key=lambda q: (q[0] not in "UDY", q[0] == "R", q))
     for ref in order:
@@ -172,13 +174,15 @@ def main():
                 for rot in (0, 90):
                     put(fp, x, y, side, rot)
                     bb = crt(fp, side)
-                    bb.Inflate(mm(0.02))
+                    bb.Inflate(mm(0.12))                    # room for escape routing between parts
                     if not inside(bb):
                         continue
                     if any(bb.Intersects(o) for o in placed[side]):
                         continue
                     if ref not in design.RF_PARTS and bb.Intersects(kb):
                         continue
+                    if ref in design.ESCAPE:
+                        bb.Inflate(mm(design.ESCAPE[ref]))
                     placed[side].append(bb)
                     done = True
                     break

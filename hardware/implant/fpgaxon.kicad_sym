@@ -2,7 +2,7 @@
 	(version 20241209)
 	(generator "fpgaxon_gen")
 	(generator_version "1.0")
-	(symbol "RHD2216"
+	(symbol "RHD2132"
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
@@ -14,7 +14,7 @@
 				)
 			)
 		)
-		(property "Value" "RHD2216"
+		(property "Value" "RHD2132"
 			(at 0 41.91 0)
 			(effects
 				(font
@@ -40,7 +40,7 @@
 			)
 			(hide yes)
 		)
-		(property "Description" "Intan RHD2216, 16 differential amplifiers + 16-bit ADC, SPI, 56-pin QFN 8x8"
+		(property "Description" "Intan RHD2132, 32 unipolar amplifiers + 16-bit ADC, SPI, 56-pin QFN 8x8"
 			(at 0 0 0)
 			(effects
 				(font
@@ -49,7 +49,7 @@
 			)
 			(hide yes)
 		)
-		(symbol "RHD2216_0_1"
+		(symbol "RHD2132_0_1"
 			(rectangle
 				(start -15.24 40.64)
 				(end 15.24 -43.18)
@@ -62,7 +62,7 @@
 				)
 			)
 		)
-		(symbol "RHD2216_1_1"
+		(symbol "RHD2132_1_1"
 			(pin power_in line
 				(at -17.78 38.1 0)
 				(length 2.54)
@@ -405,10 +405,10 @@
 					)
 				)
 			)
-			(pin power_in line
+			(pin input line
 				(at -17.78 -10.16 0)
 				(length 2.54)
-				(name "GND"
+				(name "ref_elec"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -516,7 +516,7 @@
 			(pin input line
 				(at 17.78 38.1 180)
 				(length 2.54)
-				(name "in0+"
+				(name "in0"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -534,7 +534,7 @@
 			(pin input line
 				(at 17.78 35.56 180)
 				(length 2.54)
-				(name "in0-"
+				(name "in1"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -552,7 +552,7 @@
 			(pin input line
 				(at 17.78 33.02 180)
 				(length 2.54)
-				(name "in1+"
+				(name "in2"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -570,7 +570,7 @@
 			(pin input line
 				(at 17.78 30.48 180)
 				(length 2.54)
-				(name "in1-"
+				(name "in3"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -588,7 +588,7 @@
 			(pin input line
 				(at 17.78 27.94 180)
 				(length 2.54)
-				(name "in2+"
+				(name "in4"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -606,7 +606,7 @@
 			(pin input line
 				(at 17.78 25.4 180)
 				(length 2.54)
-				(name "in2-"
+				(name "in5"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -624,7 +624,7 @@
 			(pin input line
 				(at 17.78 22.86 180)
 				(length 2.54)
-				(name "in3+"
+				(name "in6"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -642,7 +642,7 @@
 			(pin input line
 				(at 17.78 20.32 180)
 				(length 2.54)
-				(name "in3-"
+				(name "in7"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -660,7 +660,7 @@
 			(pin input line
 				(at 17.78 17.78 180)
 				(length 2.54)
-				(name "in4+"
+				(name "in8"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -678,7 +678,7 @@
 			(pin input line
 				(at 17.78 15.24 180)
 				(length 2.54)
-				(name "in4-"
+				(name "in9"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -696,7 +696,7 @@
 			(pin input line
 				(at 17.78 12.7 180)
 				(length 2.54)
-				(name "in5+"
+				(name "in10"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -714,7 +714,7 @@
 			(pin input line
 				(at 17.78 10.16 180)
 				(length 2.54)
-				(name "in5-"
+				(name "in11"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -732,7 +732,7 @@
 			(pin input line
 				(at 17.78 7.62 180)
 				(length 2.54)
-				(name "in6+"
+				(name "in12"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -750,7 +750,7 @@
 			(pin input line
 				(at 17.78 5.08 180)
 				(length 2.54)
-				(name "in6-"
+				(name "in13"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -768,7 +768,7 @@
 			(pin input line
 				(at 17.78 2.54 180)
 				(length 2.54)
-				(name "in7+"
+				(name "in14"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -786,7 +786,7 @@
 			(pin input line
 				(at 17.78 0 180)
 				(length 2.54)
-				(name "in7-"
+				(name "in15"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -804,7 +804,7 @@
 			(pin input line
 				(at 17.78 -2.54 180)
 				(length 2.54)
-				(name "in8+"
+				(name "in16"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -822,7 +822,7 @@
 			(pin input line
 				(at 17.78 -5.08 180)
 				(length 2.54)
-				(name "in8-"
+				(name "in17"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -840,7 +840,7 @@
 			(pin input line
 				(at 17.78 -7.62 180)
 				(length 2.54)
-				(name "in9+"
+				(name "in18"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -858,7 +858,7 @@
 			(pin input line
 				(at 17.78 -10.16 180)
 				(length 2.54)
-				(name "in9-"
+				(name "in19"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -876,7 +876,7 @@
 			(pin input line
 				(at 17.78 -12.7 180)
 				(length 2.54)
-				(name "in10+"
+				(name "in20"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -894,7 +894,7 @@
 			(pin input line
 				(at 17.78 -15.24 180)
 				(length 2.54)
-				(name "in10-"
+				(name "in21"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -912,7 +912,7 @@
 			(pin input line
 				(at 17.78 -17.78 180)
 				(length 2.54)
-				(name "in11+"
+				(name "in22"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -930,7 +930,7 @@
 			(pin input line
 				(at 17.78 -20.32 180)
 				(length 2.54)
-				(name "in11-"
+				(name "in23"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -948,7 +948,7 @@
 			(pin input line
 				(at 17.78 -22.86 180)
 				(length 2.54)
-				(name "in12+"
+				(name "in24"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -966,7 +966,7 @@
 			(pin input line
 				(at 17.78 -25.4 180)
 				(length 2.54)
-				(name "in12-"
+				(name "in25"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -984,7 +984,7 @@
 			(pin input line
 				(at 17.78 -27.94 180)
 				(length 2.54)
-				(name "in13+"
+				(name "in26"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -1002,7 +1002,7 @@
 			(pin input line
 				(at 17.78 -30.48 180)
 				(length 2.54)
-				(name "in13-"
+				(name "in27"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -1020,7 +1020,7 @@
 			(pin input line
 				(at 17.78 -33.02 180)
 				(length 2.54)
-				(name "in14+"
+				(name "in28"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -1038,7 +1038,7 @@
 			(pin input line
 				(at 17.78 -35.56 180)
 				(length 2.54)
-				(name "in14-"
+				(name "in29"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -1056,7 +1056,7 @@
 			(pin input line
 				(at 17.78 -38.1 180)
 				(length 2.54)
-				(name "in15+"
+				(name "in30"
 					(effects
 						(font
 							(size 1.27 1.27)
@@ -1074,7 +1074,7 @@
 			(pin input line
 				(at 17.78 -40.64 180)
 				(length 2.54)
-				(name "in15-"
+				(name "in31"
 					(effects
 						(font
 							(size 1.27 1.27)

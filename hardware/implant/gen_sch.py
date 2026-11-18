@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the project library (fpgaxon.kicad_sym: RHD2216; fpgaxon.pretty: lead,
+"""Write the project library (fpgaxon.kicad_sym: RHD2132; fpgaxon.pretty: lead,
 battery/coil and pogo pads), the project files and the schematic
 fpgaxon_implant.kicad_sch from design.py. Every pin gets a net label at its end,
 so connectivity comes straight from the netlist; unused pins get no-connect flags.
@@ -28,7 +28,7 @@ def font(size=1.27):
     return ["effects", ["font", ["size", size, size]]]
 
 
-# ---------------------------------------------------------------- RHD2216 symbol
+# ---------------------------------------------------------------- RHD2132 symbol
 RHD_LEFT = [("VDD", "13", "power_in"), ("VDD", "26", "power_in"), ("VDD", "31", "power_in"),
             ("auxin1", "14", "input"), ("auxin2", "15", "input"), ("auxin3", "16", "input"),
             ("LVDS_en", "30", "input"), ("CS+", "19", "input"), ("CS-", "18", "input"),
@@ -41,18 +41,17 @@ RHD_LEFT = [("VDD", "13", "power_in"), ("VDD", "26", "power_in"), ("VDD", "31", 
 
 
 def rhd_symbol():
-    right = []
-    for ch, (pp, pn) in design.RHD_IN.items():
-        right += [(f"in{ch}+", str(pp), "input"), (f"in{ch}-", str(pn), "input")]
-    n = max(len(RHD_LEFT), len(right))
+    right = [(f"in{k}", str(design.rhd2132_in_pin(k)), "input") for k in range(32)]
+    left = [(n, num, t) if num != "10" else ("ref_elec", "10", "input") for n, num, t in RHD_LEFT]
+    n = max(len(left), len(right))
     top = (n - 1) * 2.54 / 2
     top = round(top / 2.54) * 2.54
     w = 15.24
-    body = ["symbol", Q("RHD2216_0_1"),
+    body = ["symbol", Q("RHD2132_0_1"),
             ["rectangle", ["start", -w, top + 2.54], ["end", w, top - n * 2.54],
              ["stroke", ["width", 0.254], ["type", "default"]], ["fill", ["type", "background"]]]]
-    pins = ["symbol", Q("RHD2216_1_1")]
-    for i, (nm, num, typ) in enumerate(RHD_LEFT):
+    pins = ["symbol", Q("RHD2132_1_1")]
+    for i, (nm, num, typ) in enumerate(left):
         pins.append(["pin", typ, "line", ["at", -w - 2.54, top - i * 2.54, 0], ["length", 2.54],
                      ["name", Q(nm), font()], ["number", Q(num), font()]])
     for i, (nm, num, typ) in enumerate(right):
@@ -64,11 +63,11 @@ def rhd_symbol():
         if hide:
             p.append(["hide", "yes"])
         return p
-    return ["symbol", Q("RHD2216"), ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
-            prop("Reference", "U", top + 5.08), prop("Value", "RHD2216", top + 3.81),
+    return ["symbol", Q("RHD2132"), ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
+            prop("Reference", "U", top + 5.08), prop("Value", "RHD2132", top + 3.81),
             prop("Footprint", "Package_DFN_QFN:QFN-56-1EP_8x8mm_P0.5mm_EP5.6x5.6mm", 0, True),
             prop("Datasheet", "https://intantech.com/files/Intan_RHD2000_series_datasheet.pdf", 0, True),
-            prop("Description", "Intan RHD2216, 16 differential amplifiers + 16-bit ADC, SPI, 56-pin QFN 8x8", 0, True),
+            prop("Description", "Intan RHD2132, 32 unipolar amplifiers + 16-bit ADC, SPI, 56-pin QFN 8x8", 0, True),
             body, pins]
 
 
