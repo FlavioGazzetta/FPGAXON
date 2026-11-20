@@ -232,7 +232,29 @@ def main():
         add_zone(board, nets["GND"], layer, circle_poly(r - 0.25), name)
     add_zone(board, None, pcbnew.F_Cu, keep, "antenna_keepout", keepout=True)
     # supply and shield pours, filled around the routing afterwards (gen_route.py refills)
-    add_zone(board, nets["3V3"], pcbnew.In3_Cu, circle_poly(r - 0.25), "3V3_In3")
+    for net, (lname, box) in design.PLANES.items():
+        poly = circle_poly(r - 0.25)
+        if box:                                   # the part of the board inside the box
+            x1, y1, x2, y2 = box
+            n_ = 720
+            poly = [(min(max(x, x1), x2), min(max(y, y1), y2)) for x, y in circle_poly(r - 0.25, n_)]
+            poly = [q for k, q in enumerate(poly) if q != poly[k - 1]]
+            if not (x1 <= 0 <= x2 and y1 <= 0 <= y2):   # clamping needs the centre inside: walk the box edge instead
+                inside_c = [(x, y) for x, y in circle_poly(r - 0.25, n_) if x1 <= x <= x2 and y1 <= y <= y2]
+                corners = [(x, y) for x in (x1, x2) for y in (y1, y2) if math.hypot(x, y) < r - 0.25]
+                cut = []
+                for xc in (x1, x2):                    # where the box sides cross the circle
+                    h = (r - 0.25) ** 2 - xc ** 2
+                    if h > 0:
+                        cut += [(xc, y) for y in (math.sqrt(h), -math.sqrt(h)) if y1 <= y <= y2]
+                for yc in (y1, y2):
+                    h = (r - 0.25) ** 2 - yc ** 2
+                    if h > 0:
+                        cut += [(x, yc) for x in (math.sqrt(h), -math.sqrt(h)) if x1 <= x <= x2]
+                pts_ = inside_c + corners + cut
+                mx, my = sum(q[0] for q in pts_) / len(pts_), sum(q[1] for q in pts_) / len(pts_)
+                poly = sorted(pts_, key=lambda q: math.atan2(q[1] - my, q[0] - mx))   # convex: order by angle
+        add_zone(board, nets[net], board.GetLayerID(lname), poly, f"{net}_{lname[:3]}")
     add_zone(board, nets["GND"], pcbnew.F_Cu, circle_poly(r - 0.25), "GND_F")
     add_zone(board, nets["GND"], pcbnew.B_Cu, circle_poly(r - 0.25), "GND_B")
 

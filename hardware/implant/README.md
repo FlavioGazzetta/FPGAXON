@@ -18,7 +18,7 @@ The parts list and the netlist are in [design.py](design.py), the single source 
 - `gen_route.py` routes the board with its own grid router (A* on a 0.05 mm grid with clearance by dilation).
   - It uses layer-pair vias, puts ground microvias in the pads, and rips up and reroutes failed nets.
   - Every path is straightened before it is committed: any stretch that fits as one straight run plus one 45° run is replaced by that, which removes staircase jogs without adding length.
-  - The 3.3 V supply is not routed as tracks. Each of its pads gets one via straight down to the 3.3 V pour on In3, and other nets pay extra to use that layer, so the pour stays whole.
+  - The 3.3 V and 1.2 V supplies are not routed as tracks (`PLANES` in design.py). 3.3 V is a pour over all of In3, and 1.2 V is a pour on In2 under the FPGA. Each of their pads gets one via straight to its pour, and other nets pay extra to cross a pour, so it stays whole.
 - `route_check.sh` routes 8 seeds in parallel and, among those KiCad's DRC passes, keeps the one with the least track and the fewest bends.
 - `route_stats.py` prints track length, bends and vias (`-v` lists the worst nets).
 - `gen_pcb.py` builds `fpgaxon_implant.kicad_pcb` with KiCad's Python API. It takes each pad's net from KiCad's netlist export of the schematic, the same way "Update PCB from Schematic" does. It pins the large parts and places every other part next to the pin it serves, on the side given in design.py, without overlaps. It also adds the GND planes on In1 and In4 and an antenna keep-out.
@@ -29,11 +29,11 @@ The parts list and the netlist are in [design.py](design.py), the single source 
 
 | | Before straightening and the supply plane | Now |
 |---|---|---|
-| Track length | 361 mm | 274 mm |
-| Bends | 489 (8.7 per net) | 142 (2.6 per net) |
-| Signal and power vias | 83 | 89 |
+| Track length | 361 mm | 254 mm |
+| Bends | 489 (8.7 per net) | 151 (2.8 per net) |
+| Signal and power vias | 83 | 84 |
 
-The via count went up slightly because each 3.3 V pad now has its own via to the plane (25 in total), in place of 77 mm of track.
+The via count barely changed: each 3.3 V and 1.2 V pad now has its own via to its pour (33 in total), in place of about 105 mm of track. The numbers move a little from run to run, because the router is not exactly repeatable.
 
 The track is within a few percent of the straight-line minimum for the placement, so further gains have to come from placement, not from routing.
 
@@ -52,7 +52,7 @@ These nets are listed in `SURFACE` in design.py. Their parts are pinned next to 
 The antenna sits at the board edge in a corner with no copper on any layer. Nothing but its feed may run there, and no via may touch the area.
 
 Power and shielding:
-- 3.3 V has a copper pour on In3 on top of its tracks.
+- 3.3 V and 1.2 V are copper pours (In3 and part of In2), with no tracks.
 - F and B carry ground pours around the routing.
 - The FPGA's core and PLL decoupling sits on the bottom, under its pins.
 

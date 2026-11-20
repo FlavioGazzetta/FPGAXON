@@ -37,8 +37,8 @@ EDGE = 0.25
 LAYERS = [pcbnew.F_Cu, pcbnew.In2_Cu, pcbnew.In3_Cu, pcbnew.B_Cu]
 POWER = {"3V3", "3V3A", "1V2", "1V2PLL", "VBAT", "VRECT"}
 VIA_COST = 8.0
-PLANE_NET, PLANE_L = "3V3", 2            # this supply is a copper pour on In3 (index in LAYERS)
-PLANE_COST = 1.6                         # other nets pay this per step on the plane's layer
+PLANE_COST = 1.6                         # other nets pay this per step inside a supply pour (design.PLANES)
+LAYER_IDX = {"F.Cu": 0, "In2.Cu": 1, "In3.Cu": 2, "B.Cu": 3}
 mm = pcbnew.FromMM
 
 
@@ -122,6 +122,15 @@ class Router:
                 self.pads.append((nid, li, box, c, p))
                 self.g.paint_box(li, *box, nid if nid >= 0 else 10 ** 6)
         self.name = {v: k for k, v in self.nets.items()}
+        self.planes = {}        # net name -> (layer index, 2D mask of the pour)
+        for net, (lname, box) in design.PLANES.items():
+            mask = ~self.g.keep & (self.g.rad < self.g.r - EDGE)
+            if box:
+                yy, xx = np.mgrid[0:self.g.ny, 0:self.g.nx]
+                X, Y = self.g.x0 + xx * G - self.g.cx, self.g.cy - (self.g.y0 + yy * G)
+                mask &= (X >= box[0] + 0.3) & (X <= box[2] - 0.3) & (Y >= box[1] + 0.3) & (Y <= box[3] - 0.3)
+            self.planes[net] = (LAYER_IDX[lname], mask)
+        self._cost = {}
         self.cu_pads = self.g.cu.copy()
         self.paths = {}         # net -> [(path, width)]
         self.holes = np.zeros((self.g.ny, self.g.nx), bool)   # via centres
@@ -151,15 +160,24 @@ class Router:
         return tb, vb
 
     # ------------------------------------------------------------ search
-    def astar(self, nid, sources, targets, tb, vb, box, soft=None, penalty=0.0, goal_layer=None):
+    def cost_mask(self, nid):
+        """Cells inside another net's supply pour: routing there costs extra, to keep the pour whole."""
+        if nid not in self._cost:
+            m = np.zeros(self.g.cu.shape, bool)
+            for net, (l, mask) in self.planes.items():
+                if net != self.name.get(nid):
+                    m[l] |= mask
+            self._cost[nid] = m
+        return self._cost[nid]
+
+    def astar(self, nid, sources, targets, tb, vb, box, soft=None, penalty=0.0, goal=None):
         """sources/targets: sets of (l, j, i). Returns list of (l, j, i) or None.
-        With goal_layer, any point on that layer is a target (a via down to a plane)."""
+        With goal = (layer, mask), any masked point on that layer is a target (a via to a pour)."""
         (i1, j1, i2, j2) = box
         tset = targets
-        lc = [1.0] * len(LAYERS)
-        if self.name.get(nid) != PLANE_NET:
-            lc[PLANE_L] = PLANE_COST
-        if goal_layer is None:
+        cm = self.cost_mask(nid)
+        gl, gm = goal if goal is not None else (None, None)
+        if goal is None:
             tc = np.array([t for t in targets]).mean(0)   # coarse heuristic: distance to the target centroid
 
             def hf(l, j, i):
@@ -181,7 +199,7 @@ class Router:
             f, gcost, s = heapq.heappop(pq)
             if gcost > best.get(s, 1e18) + 1e-9:
                 continue
-            if s in tset or s[0] == goal_layer:
+            if s in tset or (s[0] == gl and gm[s[1], s[2]]):
                 path = [s]
                 while path[-1] in prev:
                     path.append(prev[path[-1]])
@@ -199,7 +217,7 @@ class Router:
                     continue
                 if di and dj and (tb[l, j, ii] or tb[l, jj, i]) and q not in tset:
                     continue
-                ng = gcost + c * lc[l] + (penalty if soft is not None and soft[l, jj, ii] else 0.0)
+                ng = gcost + c * (PLANE_COST if cm[l, jj, ii] else 1.0) + (penalty if soft is not None and soft[l, jj, ii] else 0.0)
                 if ng < best.get(q, 1e18):
                     best[q] = ng
                     prev[q] = s
@@ -410,11 +428,11 @@ class Router:
             tree |= set(path)
         return hit
 
-    def find(self, nid, sources, targets, tb, vb, box, goal_layer=None):
+    def find(self, nid, sources, targets, tb, vb, box, goal=None):
         """A*, then straightening; retried until no two vias of the path crowd each other."""
         vb_try = vb.copy()
         for _ in range(8):
-            path = self.astar(nid, sources, targets, tb, vb_try, box, goal_layer=goal_layer)
+            path = self.astar(nid, sources, targets, tb, vb_try, box, goal=goal)
             if path is None:
                 return None
             path = self.collapse(path, tb, vb_try)
@@ -434,7 +452,7 @@ class Router:
             ci, cj = pad[3]
             m = int(3.0 / G)
             box = (max(ci - m, 0), max(cj - m, 0), min(ci + m, self.g.nx - 1), min(cj + m, self.g.ny - 1))
-            path = self.find(nid, self.pad_cells(pad, nid), set(), tb, vb, box, goal_layer=PLANE_L)
+            path = self.find(nid, self.pad_cells(pad, nid), set(), tb, vb, box, goal=self.planes[self.name[nid]])
             if path is None:
                 ok = False
                 continue
@@ -445,7 +463,7 @@ class Router:
         w = width(self.name[nid])
         pads = [p for p in self.pads if p[0] == nid]
         self.paths.pop(nid, None)
-        if self.name[nid] == PLANE_NET:
+        if self.name[nid] in self.planes:
             return self.route_plane(nid, w)
         tb, vb = self.blocked(nid, w)
         tree = self.pad_cells(pads[0], nid)
@@ -583,7 +601,7 @@ def attempt(path, first, seed=0):
     rnd = np.random.default_rng(seed)
     jitter = {n: rnd.random() for n in nets}
     pf = seed % 2 == 1                            # odd rounds: supplies first
-    nets.sort(key=lambda n: (R.name[n] not in design.SURFACE, R.name[n] != PLANE_NET, R.name[n] not in first,
+    nets.sort(key=lambda n: (R.name[n] not in design.SURFACE, R.name[n] not in design.PLANES, R.name[n] not in first,
                              (R.name[n] not in POWER) if pf else (R.name[n] in POWER),
                              sum(1 for p in R.pads if p[0] == n) + (3 * jitter[n] if seed else 0)))
     failed = [R.name[n] for n in nets if not R.route_net(n)]

@@ -172,6 +172,10 @@ PLACE = {
     "C22": (8.35, -0.3, "B", 0), "C23": (5.7, -3.3, "B", 90),   # crystal load capacitors at its pads
     "C21": (2.0, -3.4, "B", 0),                     # DC/DC output capacitor at L2
 }
+# supplies that are copper pours instead of tracks: layer, and the area (x1, y1, x2, y2)
+# or None for the whole board. Each pad gets one via to its pour.
+PLANES = {"3V3": ("In3.Cu", None),
+          "1V2": ("In2.Cu", (0.8, -8.5, 11.0, 5.6))}   # under the FPGA, its regulator and decoupling
 ANT_KEEP = (2.9, 4.75, 7.4, 11.5)                     # x1, y1, x2, y2: no copper pours, vias or foreign tracks
 # nets routed first, on the surface only (no vias), with their track width (mm).
 # RF: 0.18 mm is about 50 ohm over the ground plane 0.1 mm below (check with the fab's stack-up)
