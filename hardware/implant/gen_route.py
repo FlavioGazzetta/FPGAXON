@@ -57,9 +57,10 @@ class Grid:
         for z in board.Zones():
             if z.GetIsRuleArea() and z.GetDoNotAllowVias():
                 zb = z.GetBoundingBox()
-                x1, y1 = self.ij(pcbnew.ToMM(zb.GetLeft()), pcbnew.ToMM(zb.GetTop()))
-                x2, y2 = self.ij(pcbnew.ToMM(zb.GetRight()), pcbnew.ToMM(zb.GetBottom()))
-                self.keep[max(y1, 0):y2 + 1, max(x1, 0):x2 + 1] = True
+                m_ = 0.25                             # a via's copper must stay out too, not just its centre
+                x1, y1 = self.ij(pcbnew.ToMM(zb.GetLeft()) - m_, pcbnew.ToMM(zb.GetTop()) - m_)
+                x2, y2 = self.ij(pcbnew.ToMM(zb.GetRight()) + m_, pcbnew.ToMM(zb.GetBottom()) + m_)
+                self.keep[max(y1, 0):max(y2, 0) + 1, max(x1, 0):max(x2, 0) + 1] = True
 
     def ij(self, x, y):
         return int(round((x - self.x0) / G)), int(round((y - self.y0) / G))
@@ -87,6 +88,10 @@ def disk(rmm):
     k = int(math.ceil(rmm / G))
     yy, xx = np.mgrid[-k:k + 1, -k:k + 1]
     return (xx * xx + yy * yy) * G * G <= rmm * rmm + 1e-9
+
+
+def width(name):
+    return design.SURFACE.get(name, W_PWR if name in POWER else W_SIG)
 
 
 class Router:
@@ -132,11 +137,15 @@ class Router:
         tb = np.stack([ndimage.binary_dilation(other[l], st) for l in range(len(LAYERS))])
         tb |= (self.g.rad > self.g.r - (EDGE + w / 2))[None]
         tb &= self.g.cu != nid                      # a track may always run inside its own net's copper
+        if self.name.get(nid) != "RF":
+            tb |= self.g.keep[None]                 # nothing but the feed under the antenna, on any layer
         sv = disk(CLR + VIA_D / 2 + 0.01)
         near = np.stack([ndimage.binary_dilation(other[l], sv) for l in range(len(LAYERS))])
         common = (self.g.rad > self.g.r - (EDGE + VIA_D / 2)) | self.g.keep
         common |= ndimage.binary_dilation(self.holes, disk(VIA_DRILL + 0.25))     # hole to hole
         vb = np.stack([near[l] | near[l + 1] | common for l in range(len(LAYERS) - 1)])
+        if self.name.get(nid) in design.SURFACE:
+            vb[:] = True                            # surface-only nets: no vias
         return tb, vb
 
     # ------------------------------------------------------------ search
@@ -336,7 +345,7 @@ class Router:
         return hit
 
     def route_net(self, nid):
-        w = W_PWR if self.name[nid] in POWER else W_SIG
+        w = width(self.name[nid])
         pads = [p for p in self.pads if p[0] == nid]
         self.paths.pop(nid, None)
         tb, vb = self.blocked(nid, w)
@@ -487,7 +496,8 @@ def attempt(path, first, seed=0):
     rnd = np.random.default_rng(seed)
     jitter = {n: rnd.random() for n in nets}
     pf = seed % 2 == 1                            # odd rounds: supplies first
-    nets.sort(key=lambda n: (R.name[n] not in first, (R.name[n] not in POWER) if pf else (R.name[n] in POWER),
+    nets.sort(key=lambda n: (R.name[n] not in design.SURFACE, R.name[n] not in first,
+                             (R.name[n] not in POWER) if pf else (R.name[n] in POWER),
                              sum(1 for p in R.pads if p[0] == n) + (3 * jitter[n] if seed else 0)))
     failed = [R.name[n] for n in nets if not R.route_net(n)]
     n_g = R.fanout_gnd()                           # ground last: it only needs a via to a plane
@@ -511,8 +521,8 @@ def repair(R, failed, passes=4, max_victims=4):
             if name not in cur:
                 continue
             nid = nid_of[name]
-            w = W_PWR if name in POWER else W_SIG
-            vic = {v for v in R.victims(nid, w) if R.name[v] not in POWER}
+            w = width(name)
+            vic = {v for v in R.victims(nid, w) if R.name[v] not in POWER and R.name[v] not in design.SURFACE}
             if len(vic) > max_victims:
                 continue
             snap = copy.deepcopy(R.paths)

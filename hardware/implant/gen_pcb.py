@@ -111,8 +111,8 @@ def main():
                 nets[n] = ni
 
     r = design.BOARD_D / 2
-    ax, ay, _, _ = design.PLACE["AE1"]
-    keep = [(ax - 3.0, -r - 1), (ax + 3.0, -r - 1), (ax + 3.0, ay + 1.6), (ax - 3.0, ay + 1.6)]
+    kx1, ky1, kx2, ky2 = design.ANT_KEEP
+    keep = [(kx1, ky1), (kx2, ky1), (kx2, ky2), (kx1, ky2)]
     fps = {}
     for p in design.PARTS:
         fp = load_fp(p["fp"])
@@ -148,9 +148,34 @@ def main():
                     return False
         return True
 
-    kb = pcbnew.BOX2I(pt(keep[0][0], keep[2][1]), pcbnew.VECTOR2L(mm(6.0), mm(keep[2][1] - keep[0][1])))
+    kb = pcbnew.BOX2I(pt(kx1, ky2), pcbnew.VECTOR2L(mm(kx2 - kx1), mm(ky2 - ky1)))
+    done_refs = []
+
+    def orient(ref, x, y, side, rot):
+        """Small parts: of rot and rot + 180, take the one whose pads end up nearest the
+        pads they connect to on the parts already placed."""
+        fp = fps[ref]
+        if len(fp.Pads()) > 6:
+            put(fp, x, y, side, rot)
+            return
+        best = None
+        for r_ in (rot, rot + 180):
+            put(fp, x, y, side, r_)
+            cost = 0.0
+            for pd in fp.Pads():
+                n = pd.GetNetname()
+                if not n or n == "GND" or n.startswith("unconnected"):
+                    continue
+                ds_ = [math.hypot(pd.GetPosition().x - q.GetPosition().x, pd.GetPosition().y - q.GetPosition().y)
+                       for o in done_refs for q in fps[o].Pads() if q.GetNetname() == n]
+                cost += min(ds_) if ds_ else 0.0
+            if best is None or cost < best[0] - 1:
+                best = (cost, r_)
+        put(fp, x, y, side, best[1])
+
     for ref, (x, y, side, rot) in design.PLACE.items():
-        put(fps[ref], x, y, side, rot)
+        orient(ref, x, y, side, rot)
+        done_refs.append(ref)
         bb = crt(fps[ref], side)
         if not inside(bb, 0.2):
             print(f"warning: {ref} reaches past the board edge")
@@ -184,6 +209,8 @@ def main():
                     if ref in design.ESCAPE:
                         bb.Inflate(mm(design.ESCAPE[ref]))
                     placed[side].append(bb)
+                    orient(ref, x, y, side, rot)
+                    done_refs.append(ref)
                     done = True
                     break
                 if done:
@@ -204,6 +231,10 @@ def main():
     for layer, name in ((pcbnew.In1_Cu, "GND_In1"), (pcbnew.In4_Cu, "GND_In4")):
         add_zone(board, nets["GND"], layer, circle_poly(r - 0.25), name)
     add_zone(board, None, pcbnew.F_Cu, keep, "antenna_keepout", keepout=True)
+    # supply and shield pours, filled around the routing afterwards (gen_route.py refills)
+    add_zone(board, nets["3V3"], pcbnew.In3_Cu, circle_poly(r - 0.25), "3V3_In3")
+    add_zone(board, nets["GND"], pcbnew.F_Cu, circle_poly(r - 0.25), "GND_F")
+    add_zone(board, nets["GND"], pcbnew.B_Cu, circle_poly(r - 0.25), "GND_B")
 
     for i, (txt, y) in enumerate((("FPGAXON implant v0.1", -9.2),)):
         t = pcbnew.PCB_TEXT(board)

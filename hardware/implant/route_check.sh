@@ -14,16 +14,16 @@ for seed in 0 100 200 300 400 500 600 700; do
     kicad-cli pcb drc --format json --schematic-parity -o "$W/s$seed/drc.json" "$W/s$seed/fpgaxon_implant.kicad_pcb" > /dev/null 2>&1 ) &
 done
 wait
-best=""
+best=""; bw=99
 for seed in 0 100 200 300 400 500 600 700; do
   r=$(python3 -c "
 import json
 d=json.load(open('$W/s$seed/drc.json'))
 e=[v for v in d['violations'] if v['severity']=='error']
-print(len(e)+len(d['unconnected_items'])+len(d['schematic_parity']), len(e), len(d['unconnected_items']))" 2>/dev/null || echo "99 x x")
-  echo "seed $seed: score/errors/unconnected $r"
+print(len(e)+len(d['unconnected_items'])+len(d['schematic_parity']), len(e), len(d['unconnected_items']), len(d['violations'])-len(e))" 2>/dev/null || echo "99 x x 99")
+  echo "seed $seed: score/errors/unconnected/warnings $r"
   set -- $r
-  if [ "$1" = "0" ] && [ -z "$best" ]; then best=$seed; fi
+  if [ "$1" = "0" ] && [ "$4" -lt "$bw" ]; then best=$seed; bw=$4; fi
 done
 if [ -n "$best" ]; then
   cp "$W/s$best/fpgaxon_implant.kicad_pcb" fpgaxon_implant.kicad_pcb

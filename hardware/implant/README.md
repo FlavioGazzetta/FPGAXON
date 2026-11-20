@@ -10,7 +10,7 @@ Rules: 0.09 mm track and space. Blind and buried vias are 0.3/0.15 mm and span o
 | | |
 |---|---|
 | ![Top](images/pcb_top.png) | ![Bottom](images/pcb_bottom.png) |
-| top: Intan RHD2132, iCE40UP5K, 1.2 V LDO, lead pads | bottom: nRF52832, crystal, 12 MHz oscillator, antenna, charger, 3.3 V LDO, battery/coil and SWD pads |
+| top: Intan RHD2132, iCE40UP5K, 1.2 V LDO, lead pads | bottom: nRF52832, crystal, 12 MHz oscillator, antenna and its feed, charger, 3.3 V LDO, battery/coil and SWD pads |
 
 The parts list and the netlist are in [design.py](design.py), the single source for both files:
 
@@ -19,6 +19,25 @@ The parts list and the netlist are in [design.py](design.py), the single source 
 - `gen_pcb.py` builds `fpgaxon_implant.kicad_pcb` with KiCad's Python API. It takes each pad's net from KiCad's netlist export of the schematic, the same way "Update PCB from Schematic" does. It pins the large parts and places every other part next to the pin it serves, on the side given in design.py, without overlaps. It also adds the GND planes on In1 and In4 and an antenna keep-out.
 
 `make pcb` runs all of them and then ERC and DRC.
+
+## Critical nets
+
+These nets are listed in `SURFACE` in design.py. Their parts are pinned next to the pins they serve, and the router does them first, on the outer layer only, with no vias.
+
+| Net | Routed |
+|---|---|
+| Antenna pin to matching parts | 1.7 mm |
+| Antenna feed (0.18 mm wide, about 50 Ω over the plane 0.1 mm below; confirm with the fab's stack-up) | 4.1 mm |
+| 32 MHz crystal | 3.0 and 1.9 mm |
+| nRF52 DC/DC (switch node, between inductors, output) | 0.8, 1.0 and 1.6 mm |
+| ADC reference capacitor | 0.7 mm |
+
+The antenna sits at the board edge in a corner with no copper on any layer. Nothing but its feed may run there, and no via may touch the area.
+
+Power and shielding:
+- 3.3 V has a copper pour on In3 on top of its tracks.
+- F and B carry ground pours around the routing.
+- The FPGA's core and PLL decoupling sits on the bottom, under its pins.
 
 ## Not done yet
 

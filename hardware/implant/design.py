@@ -160,12 +160,26 @@ FLAG_NETS = {"GND", "3V3A", "VRECT"}
 # fixed placement, mm from the centre (x right, y up), side, rotation; the
 # remaining parts are placed by gen_pcb.py next to the pins they serve, on AUTO_SIDE
 PLACE = {
-    "U1": (-4.2, 0.0, "F", 0), "U2": (4.6, -0.6, "F", 0), "J1": (-0.4, 7.9, "F", 0),
-    "U3": (1.2, 0.8, "B", 0), "AE1": (2.4, -7.8, "B", 0),
-    "J2": (-8.8, 0.0, "B", 90), "J3": (1.6, 8.4, "B", 0),
-    "Y1": (6.5, -0.7, "B", 90),                      # beside XC1/XC2 (pins 34, 35)
+    "U1": (-4.2, 0.0, "F", 0), "U2": (4.6, -0.6, "F", 0), "J1": (-2.2, 7.0, "F", 0),
+    "U3": (1.2, 0.8, "B", 0),
+    "J2": (-8.8, 0.0, "B", 90), "J3": (-1.6, 8.4, "B", 0),
+    # radio: match at the ANT pin (30), then a surface 50 ohm line to the antenna at the
+    # edge, in a corner that is free of copper on every layer
+    "L3": (5.65, 1.0, "B", 0), "C24": (5.65, 1.9, "B", 0), "C25": (5.65, 3.9, "B", 0), "AE1": (4.9, 6.0, "B", 0),
+    "Y1": (6.25, -1.0, "B", 90),                      # crystal against XC1/XC2 (pins 34, 35)
+    "L1": (-0.6, -4.4, "B", 90), "L2": (0.6, -3.65, "B", 90),   # DC/DC inductors under DCC/DEC4 (47, 46)
+    "C5": (-1.0, -5.5, "F", 90),                     # ADC reference capacitor at pin 28
+    "C22": (8.35, -0.3, "B", 0), "C23": (5.7, -3.3, "B", 90),   # crystal load capacitors at its pads
+    "C21": (2.0, -3.4, "B", 0),                     # DC/DC output capacitor at L2
 }
-TOP = {"C1", "C2", "C3", "C4", "C5", "FB1", "C6", "C7", "C8", "C9", "C10", "C11", "C12", "R1", "C13", "C14",
+ANT_KEEP = (2.9, 4.75, 7.4, 11.5)                     # x1, y1, x2, y2: no copper pours, vias or foreign tracks
+# nets routed first, on the surface only (no vias), with their track width (mm).
+# RF: 0.18 mm is about 50 ohm over the ground plane 0.1 mm below (check with the fab's stack-up)
+SURFACE = {"ANT": 0.10, "RF": 0.18, "XC1": 0.09, "XC2": 0.09, "DCC": 0.10, "DCC_L": 0.15, "DEC4": 0.10,
+           "ADC_REF": 0.10}
+# the FPGA's right-hand pins (core and PLL supply) sit near the board edge with no room
+# beside them on top, so their decoupling goes on the bottom, right underneath
+TOP = {"C1", "C2", "C3", "C4", "C5", "FB1", "C6", "C9", "C10", "C11", "C12",
        "R2", "R3", "U6", "C31"}
 AUTO_SIDE = {p["ref"]: ("F" if p["ref"] in TOP else "B") for p in PARTS if p["ref"] not in PLACE}
 BOARD_D = 21.5
