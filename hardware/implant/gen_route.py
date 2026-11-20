@@ -37,6 +37,8 @@ EDGE = 0.25
 LAYERS = [pcbnew.F_Cu, pcbnew.In2_Cu, pcbnew.In3_Cu, pcbnew.B_Cu]
 POWER = {"3V3", "3V3A", "1V2", "1V2PLL", "VBAT", "VRECT"}
 VIA_COST = 8.0
+PLANE_NET, PLANE_L = "3V3", 2            # this supply is a copper pour on In3 (index in LAYERS)
+PLANE_COST = 1.6                         # other nets pay this per step on the plane's layer
 mm = pcbnew.FromMM
 
 
@@ -149,16 +151,23 @@ class Router:
         return tb, vb
 
     # ------------------------------------------------------------ search
-    def astar(self, nid, sources, targets, tb, vb, box, soft=None, penalty=0.0):
-        """sources/targets: sets of (l, j, i). Returns list of (l, j, i) or None."""
+    def astar(self, nid, sources, targets, tb, vb, box, soft=None, penalty=0.0, goal_layer=None):
+        """sources/targets: sets of (l, j, i). Returns list of (l, j, i) or None.
+        With goal_layer, any point on that layer is a target (a via down to a plane)."""
         (i1, j1, i2, j2) = box
-        tl = np.array([t for t in targets])
         tset = targets
-        # coarse heuristic: distance to target centroid (admissible enough for routing)
-        tc = tl.mean(0)
-        def hf(l, j, i):
-            dx, dy = abs(i - tc[2]), abs(j - tc[1])
-            return max(dx, dy) + 0.414 * min(dx, dy) - 3.0
+        lc = [1.0] * len(LAYERS)
+        if self.name.get(nid) != PLANE_NET:
+            lc[PLANE_L] = PLANE_COST
+        if goal_layer is None:
+            tc = np.array([t for t in targets]).mean(0)   # coarse heuristic: distance to the target centroid
+
+            def hf(l, j, i):
+                dx, dy = abs(i - tc[2]), abs(j - tc[1])
+                return max(dx, dy) + 0.414 * min(dx, dy) - 3.0
+        else:
+            def hf(l, j, i):
+                return 0.0
         best = {}
         prev = {}
         pq = []
@@ -172,7 +181,7 @@ class Router:
             f, gcost, s = heapq.heappop(pq)
             if gcost > best.get(s, 1e18) + 1e-9:
                 continue
-            if s in tset:
+            if s in tset or s[0] == goal_layer:
                 path = [s]
                 while path[-1] in prev:
                     path.append(prev[path[-1]])
@@ -190,7 +199,7 @@ class Router:
                     continue
                 if di and dj and (tb[l, j, ii] or tb[l, jj, i]) and q not in tset:
                     continue
-                ng = gcost + c + (penalty if soft is not None and soft[l, jj, ii] else 0.0)
+                ng = gcost + c * lc[l] + (penalty if soft is not None and soft[l, jj, ii] else 0.0)
                 if ng < best.get(q, 1e18):
                     best[q] = ng
                     prev[q] = s
@@ -260,6 +269,63 @@ class Router:
             if q != dedup[-1]:
                 dedup.append(q)
         return dedup
+
+    @staticmethod
+    def _elbow(a, b, diag_first):
+        """Cells of the shortest 45-degree route from a to b on one layer: one straight
+        run and one diagonal run (at most one bend)."""
+        (j0, i0), (j1, i1) = a, b
+        dj, di = j1 - j0, i1 - i0
+        sj, si = (dj > 0) - (dj < 0), (di > 0) - (di < 0)
+        nd = min(abs(dj), abs(di))
+        ns = max(abs(dj), abs(di)) - nd
+        st = (sj, 0) if abs(dj) > abs(di) else (0, si)
+        steps = [(sj, si)] * nd + [st] * ns if diag_first else [st] * ns + [(sj, si)] * nd
+        out, j, i = [(j0, i0)], j0, i0
+        for a_, b_ in steps:
+            j, i = j + a_, i + b_
+            out.append((j, i))
+        return out
+
+    def _clear(self, l, cells, tb):
+        for (j0, i0), (j1, i1) in zip(cells, cells[1:]):
+            if tb[l, j1, i1]:
+                return False
+            if j0 != j1 and i0 != i1 and (tb[l, j0, i1] or tb[l, j1, i0]):
+                return False
+        return True
+
+    def smooth(self, path, tb, window=160):
+        """Fewer bends, never longer: on each layer, replace the longest stretches that
+        can be done as one straight run plus one diagonal run."""
+        out, n = [], 0
+        while n < len(path):
+            m = n
+            while m + 1 < len(path) and path[m + 1][0] == path[n][0]:
+                m += 1
+            l = path[n][0]
+            run = [(q[1], q[2]) for q in path[n:m + 1]]
+            k = 0
+            new = [run[0]]
+            while k < len(run) - 1:
+                best = None
+                for e in range(min(len(run) - 1, k + window), k + 1, -1):
+                    for df in (True, False):
+                        c = self._elbow(run[k], run[e], df)
+                        if len(c) <= e - k + 1 and self._clear(l, c, tb):
+                            best = (e, c)
+                            break
+                    if best:
+                        break
+                if best:
+                    new += best[1][1:]
+                    k = best[0]
+                else:
+                    new.append(run[k + 1])
+                    k += 1
+            out += [(l, j, i) for j, i in new]
+            n = m + 1
+        return out
 
     def crowded(self, path, dmin=0.36):
         """A via of this path closer than dmin to another via at a different point
@@ -344,10 +410,43 @@ class Router:
             tree |= set(path)
         return hit
 
+    def find(self, nid, sources, targets, tb, vb, box, goal_layer=None):
+        """A*, then straightening; retried until no two vias of the path crowd each other."""
+        vb_try = vb.copy()
+        for _ in range(8):
+            path = self.astar(nid, sources, targets, tb, vb_try, box, goal_layer=goal_layer)
+            if path is None:
+                return None
+            path = self.collapse(path, tb, vb_try)
+            path = self.smooth(path, tb)
+            bad = self.crowded(path)
+            if bad is None:
+                return path
+            i, j = bad
+            vb_try[:, max(j - 7, 0):j + 8, max(i - 7, 0):i + 8] = True
+        return None
+
+    def route_plane(self, nid, w):
+        """Supply with its own pour: a short stub and one via from every pad to that layer."""
+        ok = True
+        for pad in [p for p in self.pads if p[0] == nid]:
+            tb, vb = self.blocked(nid, w)
+            ci, cj = pad[3]
+            m = int(3.0 / G)
+            box = (max(ci - m, 0), max(cj - m, 0), min(ci + m, self.g.nx - 1), min(cj + m, self.g.ny - 1))
+            path = self.find(nid, self.pad_cells(pad, nid), set(), tb, vb, box, goal_layer=PLANE_L)
+            if path is None:
+                ok = False
+                continue
+            self.commit(nid, path, w)
+        return ok
+
     def route_net(self, nid):
         w = width(self.name[nid])
         pads = [p for p in self.pads if p[0] == nid]
         self.paths.pop(nid, None)
+        if self.name[nid] == PLANE_NET:
+            return self.route_plane(nid, w)
         tb, vb = self.blocked(nid, w)
         tree = self.pad_cells(pads[0], nid)
         todo = pads[1:]
@@ -362,19 +461,7 @@ class Router:
             m = int(4.0 / G)
             box = (max(min(p[0] for p in pts) - m, 0), max(min(p[1] for p in pts) - m, 0),
                    min(max(p[0] for p in pts) + m, self.g.nx - 1), min(max(p[1] for p in pts) + m, self.g.ny - 1))
-            path = None
-            vb_try = vb.copy()
-            for _ in range(8):                         # retry until no two vias of this path crowd each other
-                path = self.astar(nid, tcells, tree, tb, vb_try, box)
-                if path is None:
-                    break
-                path = self.collapse(path, tb, vb_try)
-                bad = self.crowded(path)
-                if bad is None:
-                    break
-                i, j = bad
-                vb_try[:, max(j - 7, 0):j + 8, max(i - 7, 0):i + 8] = True
-                path = None
+            path = self.find(nid, tcells, tree, tb, vb, box)
             if path is None:
                 ok = False
                 continue
@@ -496,7 +583,7 @@ def attempt(path, first, seed=0):
     rnd = np.random.default_rng(seed)
     jitter = {n: rnd.random() for n in nets}
     pf = seed % 2 == 1                            # odd rounds: supplies first
-    nets.sort(key=lambda n: (R.name[n] not in design.SURFACE, R.name[n] not in first,
+    nets.sort(key=lambda n: (R.name[n] not in design.SURFACE, R.name[n] != PLANE_NET, R.name[n] not in first,
                              (R.name[n] not in POWER) if pf else (R.name[n] in POWER),
                              sum(1 for p in R.pads if p[0] == n) + (3 * jitter[n] if seed else 0)))
     failed = [R.name[n] for n in nets if not R.route_net(n)]

@@ -15,10 +15,27 @@ Rules: 0.09 mm track and space. Blind and buried vias are 0.3/0.15 mm and span o
 The parts list and the netlist are in [design.py](design.py), the single source for both files:
 
 - `gen_sch.py` writes the schematic (`fpgaxon_implant.kicad_sch`, PDF in `fpgaxon_implant_schematic.pdf`), the project library (RHD2132 symbol, the charger with its exposed pad, lead / battery / pogo footprints) and the project file with the design rules.
-- `gen_route.py` routes the board with its own grid router (A* on a 0.05 mm grid with clearance by dilation). It uses layer-pair vias, puts ground microvias in the pads, and rips up and reroutes failed nets. `route_check.sh` keeps the first routing that KiCad's DRC passes.
+- `gen_route.py` routes the board with its own grid router (A* on a 0.05 mm grid with clearance by dilation).
+  - It uses layer-pair vias, puts ground microvias in the pads, and rips up and reroutes failed nets.
+  - Every path is straightened before it is committed: any stretch that fits as one straight run plus one 45° run is replaced by that, which removes staircase jogs without adding length.
+  - The 3.3 V supply is not routed as tracks. Each of its pads gets one via straight down to the 3.3 V pour on In3, and other nets pay extra to use that layer, so the pour stays whole.
+- `route_check.sh` routes 8 seeds in parallel and, among those KiCad's DRC passes, keeps the one with the least track and the fewest bends.
+- `route_stats.py` prints track length, bends and vias (`-v` lists the worst nets).
 - `gen_pcb.py` builds `fpgaxon_implant.kicad_pcb` with KiCad's Python API. It takes each pad's net from KiCad's netlist export of the schematic, the same way "Update PCB from Schematic" does. It pins the large parts and places every other part next to the pin it serves, on the side given in design.py, without overlaps. It also adds the GND planes on In1 and In4 and an antenna keep-out.
 
 `make pcb` runs all of them and then ERC and DRC.
+
+## Routing quality
+
+| | Before straightening and the supply plane | Now |
+|---|---|---|
+| Track length | 361 mm | 274 mm |
+| Bends | 489 (8.7 per net) | 142 (2.6 per net) |
+| Signal and power vias | 83 | 89 |
+
+The via count went up slightly because each 3.3 V pad now has its own via to the plane (25 in total), in place of 77 mm of track.
+
+The track is within a few percent of the straight-line minimum for the placement, so further gains have to come from placement, not from routing.
 
 ## Critical nets
 
