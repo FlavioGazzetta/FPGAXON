@@ -8,6 +8,14 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 
 > **Status:** simulated prototype. The RTL synthesizes and meets timing on the iCE40, matches a Python golden model bit for bit, and talks to a behavioural model of the Intan RHD2216 front end. It has not yet run on a board; hardware-in-the-loop and the Bluetooth LE uplink are next (see [Roadmap](#roadmap)).
 
+## The implant
+
+| Implant cutaway | Exploded view |
+|---|---|
+| ![Implant](docs/images/implant.jpg) | ![Exploded](docs/images/exploded.jpg) |
+
+The implant is a 23 mm titanium can seated flush in a craniotomy. It holds a Li-ion cell, a PCB with the FPGA, 16-channel front end, BLE radio, PMIC and configuration flash, and a flat charging coil on ferrite. Its alumina lid lets the radio and charging fields through, and platinum feedthroughs pass the signals out. A polyimide lead with a service loop runs through the opened dura to a 4x4 array of 1.5 mm shanks (400 µm pitch) on the hand area of the left motor cortex, with platinum tips in layer 5.
+
 ## How it works
 
 ```
@@ -36,6 +44,24 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 
 ## Results
 
+With 16 channels, threshold crossings alone decode poorly (R² ≈ 0.0 / 0.2), while spike-band power, which also captures the many small distant units, decodes well. This matches Nason et al. (2020) and is why the chip sends SBP.
+
+What the chip sees on one channel, and what it extracts:
+
+![Channel trace](docs/images/channel_trace.jpg)
+
+Decoding hand velocity from the chip's output:
+
+![Decoding](docs/images/decoding.jpg)
+
+![Electrode array in motor cortex](docs/images/array.jpg)
+
+The simulated neurons firing, slowed down 10x. A tip glows when the chip reports a spike on that channel, coloured by the unit the on-chip sorter assigned (cyan, magenta, green, yellow for units 0 to 3, orange if unsorted) (`make anim`):
+
+![Array animation](docs/images/array_anim.gif)
+
+The numbers:
+
 | | |
 |---|---|
 | Spike detection | 97% of spikes from units ≥ 120 µV, 83% from units ≥ 80 µV, 0.08 false events/s per channel |
@@ -55,28 +81,6 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 | Power budget | about 22 mW (AFE 7.6, FPGA ~2, BLE ~9.5, losses) → +0.65 °C, under the 1 °C limit; a coin cell lasts only 2–3 h, so inductive power is needed |
 | Formal verification | proven for all time (SymbiYosys, ABC PDR): COBS encoder round trip, FIFO, and that no corrupted downlink frame can change the configuration |
 | Uplink robustness | every packet hit by injected bit errors is rejected by its CRC, and parsing resumes at the next packet |
-
-With 16 channels, threshold crossings alone decode poorly (R² ≈ 0.0 / 0.2), while spike-band power, which also captures the many small distant units, decodes well. This matches Nason et al. (2020) and is why the chip sends SBP.
-
-What the chip sees on one channel, and what it extracts:
-
-![Channel trace](docs/images/channel_trace.jpg)
-
-Decoding hand velocity from the chip's output:
-
-![Decoding](docs/images/decoding.jpg)
-
-| Implant cutaway | Exploded view |
-|---|---|
-| ![Implant](docs/images/implant.jpg) | ![Exploded](docs/images/exploded.jpg) |
-
-![Electrode array in motor cortex](docs/images/array.jpg)
-
-The simulated neurons firing, slowed down 10x. A tip glows when the chip reports a spike on that channel, coloured by the unit the on-chip sorter assigned (cyan, magenta, green, yellow for units 0 to 3, orange if unsorted) (`make anim`):
-
-![Array animation](docs/images/array_anim.gif)
-
-The implant is a 23 mm titanium can seated flush in a craniotomy. It holds a Li-ion cell, a PCB with the FPGA, 16-channel front end, BLE radio, PMIC and configuration flash, and a flat charging coil on ferrite. Its alumina lid lets the radio and charging fields through, and platinum feedthroughs pass the signals out. A polyimide lead with a service loop runs through the opened dura to a 4x4 array of 1.5 mm shanks (400 µm pitch) on the hand area of the left motor cortex, with platinum tips in layer 5.
 
 ## Running it
 
