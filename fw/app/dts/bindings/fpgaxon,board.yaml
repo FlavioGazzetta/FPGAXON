@@ -1,0 +1,33 @@
+description: FPGAXON implant board signals between the nRF52832 and the iCE40, charger and battery
+
+compatible: "fpgaxon,board"
+
+properties:
+  creset-gpios:
+    type: phandle-array
+    required: true
+    description: iCE40 CRESET_B
+  cfg-ss-gpios:
+    type: phandle-array
+    required: true
+    description: iCE40 SPI_SS during configuration
+  cdone-gpios:
+    type: phandle-array
+    required: true
+    description: iCE40 CDONE
+  fpga-rst-gpios:
+    type: phandle-array
+    required: true
+    description: design reset (btn_n), low holds the recording core in reset
+  osc-oe-gpios:
+    type: phandle-array
+    required: true
+    description: 12 MHz oscillator output enable
+  chg-stat-gpios:
+    type: phandle-array
+    required: true
+    description: MCP73831 STAT, active while charging
+  io-channels:
+    type: phandle-array
+    required: true
+    description: SAADC channel on VSENSE (battery / 2)

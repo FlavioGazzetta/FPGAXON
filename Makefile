@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort formal crossday check32 synth32 synth_implant top32 zcheck pcb test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal crossday check32 synth32 synth_implant top32 zcheck pcb fw fw-test test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -90,6 +90,27 @@ synth_implant: $(TOP_RTL) syn/implant.pcf
 	@grep -E "Max frequency|ICESTORM_LC|ICESTORM_RAM|ICESTORM_DSP" $(BUILD)/nextpnr_implant.log | tail -4
 	icepack $(BUILD)/implant.asc $(BUILD)/implant.bin
 
+# nRF52832 firmware: host tests of the portable core (any gcc), and the Zephyr build
+# (needs the Zephyr workspace and SDK, see fw/README.md; paths overridable)
+ZEPHYR_WS ?= $(HOME)/zephyrproject
+ZEPHYR_SDK ?= $(HOME)/zephyr-sdk-1.0.1
+WEST ?= $(HOME)/zephyr-venv/bin/west
+fw-test: synth_implant
+	@mkdir -p $(OUT)
+	gcc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Ifw/core -o $(OUT)/fw_test \
+	  fw/tests/test_main.c fw/core/ice40_cfg.c fw/core/relay.c fw/core/status.c
+	$(OUT)/fw_test $(BUILD)/implant.bin
+	$(PY) -c "import sys,subprocess; sys.path.insert(0,'host'); from ble_link import decode_status; \
+	  h=subprocess.check_output(['$(OUT)/fw_test','--status-sample']).decode().strip(); d=decode_status(bytes.fromhex(h)); \
+	  ok=d['battery_mv']==3871 and d['uplink_bytes']==123456789 and d['flags']==['charging','fpga-ok','always-on']; \
+	  print('RESULT:', 'PASS - host status decoder matches the firmware' if ok else 'FAIL', d); sys.exit(not ok)"
+
+fw: synth_implant
+	PATH=$(dir $(WEST)):$$PATH ZEPHYR_BASE=$(ZEPHYR_WS)/zephyr ZEPHYR_SDK_INSTALL_DIR=$(ZEPHYR_SDK) \
+	  ZEPHYR_TOOLCHAIN_VARIANT=zephyr $(WEST) build -p auto -b nrf52dk/nrf52832 -d $(OUT)/fw fw/app \
+	  -- -DBITSTREAM=$(CURDIR)/$(BUILD)/implant.bin
+	@echo "firmware: $(OUT)/fw/zephyr/zephyr.hex"
+
 # implant PCB: schematic + board from hardware/implant/design.py, then ERC and DRC
 pcb:
 	cd hardware/implant && $(PY) gen_sch.py && ./route_check.sh
@@ -115,7 +136,7 @@ host: check
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --decoder $(OUT)/decoder.npz
 	$(PY) host/receiver.py --hex $(OUT)/rtl_out.hex --corrupt 2e-3
 
-test: check sort spi uart cmd host top zcheck formal
+test: check sort spi uart cmd host top zcheck fw-test formal
 
 synth: $(BUILD)/fpgaxon.bin
 $(BUILD)/fpgaxon.json: $(TOP_RTL)

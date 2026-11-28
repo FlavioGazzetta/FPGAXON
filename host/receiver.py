@@ -150,6 +150,13 @@ def config_frames(sets):
 
 
 def read_source(args):
+    if args.ble:
+        from ble_link import Link
+        link = Link(args.ble)
+        for fr in config_frames(args.set):
+            link.write(fr)
+        while True:
+            yield link.rx.get()
     if args.serial:
         import serial  # pyserial
         s = serial.Serial(args.serial, args.baud, timeout=0.1)
@@ -175,6 +182,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--serial")
+    src.add_argument("--ble", nargs="?", const="FPGAXON", metavar="NAME", help="implant over Bluetooth (needs bleak)")
     src.add_argument("--hex")
     src.add_argument("--bin")
     ap.add_argument("--baud", type=int, default=1_000_000)
@@ -184,7 +192,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="REG=VALUE",
-                    help="thr, ctrl, mask or zcheck; needs --serial")
+                    help="thr, ctrl, mask or zcheck; needs --serial or --ble")
     args = ap.parse_args()
 
     rng = np.random.default_rng(args.seed)

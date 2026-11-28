@@ -39,8 +39,9 @@ The implant is a 23 mm titanium can seated flush in a craniotomy. It holds a Li-
    - downlink: threshold, CAR, stream enables and channel mask are set by CRC-checked commands over the UART, each acknowledged
    - replay mode: ADC frames can come over the downlink instead of the front end, for hardware-in-the-loop tests
    - electrode impedance test: on command, the chip drives a 1 kHz sine from the Intan chip's DAC through its series capacitor into each electrode in turn, and demodulates the response with an on-chip lock-in; the host turns the result into |Z| and phase and flags open or shorted leads
-4. **Host** ([host/](host)). Receiver that checks and decodes the stream live from the UART (or a recording), and a Kalman filter that decodes hand velocity from the chip's output.
-5. **Implant model** ([blender/](blender)). A real head, skull and brain (modelled on an MRI scan, CC0), implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
+4. **Implant firmware** ([fw/](fw)). Zephyr application for the nRF52832 BLE chip: it loads the FPGA's bitstream at boot, relays the packet stream to the host over Bluetooth, passes host commands back to the FPGA, and manages recording, battery and charger. Built and host-tested; not yet run on hardware.
+5. **Host** ([host/](host)). Receiver that checks and decodes the stream live from the UART (or a recording), and a Kalman filter that decodes hand velocity from the chip's output.
+6. **Implant model** ([blender/](blender)). A real head, skull and brain (modelled on an MRI scan, CC0), implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
 
 ## Results
 
@@ -95,6 +96,8 @@ make test      # check + sorting, SPI/Intan, UART, downlink, host-receiver, full
 make formal    # formal proofs only
 make lint      # Verilator lint of the whole design
 make sort      # learn sorting centroids, load them over the downlink, check the sorted stream
+make fw-test   # firmware core tests on the host
+make fw        # nRF52832 firmware (needs the Zephyr setup in fw/README.md)
 make zcheck    # electrode impedance sweep through the full chip with an RHD model on SPI
 make check32   # the core at 32 channels (4 x 8 array) against the model
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
@@ -114,7 +117,8 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 | [sim/](sim) | brain model, electrode/AFE/ADC model, bit-exact chip model, evaluation, decoders |
 | [rtl/](rtl) | SystemVerilog: `common/` (sat, sync_fifo), `dsp/` (car, spike_dsp, sorter, zmeas), `link/` (packetizer, cobs_enc, cmd_dec, uart_tx, uart_rx), `afe/` (afe_spi_master), `top/` (fpgaxon_core, portable; fpgaxon_top, board) |
 | [tb/](tb) | testbenches, including a behavioural Intan RHD2216 |
-| [host/](host) | uplink receiver and online decoder |
+| [fw/](fw) | nRF52832 firmware (Zephyr): FPGA configuration, BLE relay, power management |
+| [host/](host) | uplink receiver, online decoder, BLE link |
 | [syn/](syn) | iCE40 pin constraints |
 | [hardware/implant/](hardware/implant) | KiCad 10 schematic and routed 6-layer 21.5 mm round PCB of the implant (RHD2132, iCE40UP5K, nRF52832), generated from `design.py` |
 | [blender/](blender) | scene builder |
@@ -128,7 +132,7 @@ To use a real brain mesh instead of the procedural one, put `brain.glb`, `brain.
 - [x] Intan RHD2000 protocol (init, calibration, two-command pipeline)
 - [x] Hardware-in-the-loop path: replay simulated data into the chip over the UART (`host/hil.py`), verified in simulation through the chip's pins
 - [ ] Run it on an iCEBreaker board
-- [ ] Bluetooth LE uplink: BLE module fed by the packetizer
+- [x] Bluetooth LE uplink: nRF52832 firmware that configures the FPGA and relays its stream (compiles, host-tested; not yet on hardware)
 - [x] Downlink for configuration (threshold, CAR, stream enables, channel mask)
 - [x] Waveform features per spike (positive peak, trough-to-peak width)
 - [x] On-chip spike sorting (nearest centroid on waveform features, centroids from the host)
