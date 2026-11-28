@@ -31,7 +31,7 @@ One service, `a3c40000-5b9f-4d7e-9a61-0f8e2c4d7b10`. Every characteristic needs 
 | control | `...0003` | write: `01` reconfigure the FPGA, `02 00/01` always-on off/on, `03` status now |
 | status | `...0004` | read and notify: 16 bytes, see `core/status.h` |
 
-The host side is [host/ble_link.py](../host/ble_link.py) (`pip install bleak`). It is also available as a receiver source: `python3 host/receiver.py --ble --decoder out/decoder.npz`.
+The host side is [host/ble_link.py](../host/ble_link.py) (needs bleak: `make venv`, then run it with `.venv/bin/python`). It is also available as a receiver source: `./.venv/bin/python host/receiver.py --ble --decoder out/decoder.npz`.
 
 **Pairing.** The implant has no display or keypad. During development it prints a passkey on its debug log, over RTT through the SWD pads, and you type that passkey into the host once; the bond is then kept on both sides. A product would need out-of-band pairing instead.
 

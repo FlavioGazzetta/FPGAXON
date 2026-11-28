@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort formal crossday check32 synth32 synth_implant top32 zcheck pcb fw fw-test test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal crossday check32 synth32 synth_implant top32 zcheck pcb fw fw-test venv test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -82,7 +82,8 @@ top: $(OUT)/samples.hex
 	$(PY) host/hil.py --samples $(OUT)/samples.hex --frames $(TOP_FRAMES) --check $(OUT)/top_out.hex
 
 # bitstream for the implant board: RHD2132 amplifiers 8..23, pins from syn/implant.pcf
-synth_implant: $(TOP_RTL) syn/implant.pcf
+synth_implant: $(BUILD)/implant.bin
+$(BUILD)/implant.bin: $(TOP_RTL) syn/implant.pcf
 	@mkdir -p $(BUILD)
 	yosys -q -l $(BUILD)/yosys_implant.log -p "read_verilog -sv $(TOP_RTL); chparam -set CH_BASE 8 fpgaxon_top; synth_ice40 -dsp -top fpgaxon_top -json $(BUILD)/implant.json"
 	nextpnr-ice40 --up5k --package sg48 --freq 12 --json $(BUILD)/implant.json --pcf syn/implant.pcf \
@@ -95,7 +96,7 @@ synth_implant: $(TOP_RTL) syn/implant.pcf
 ZEPHYR_WS ?= $(HOME)/zephyrproject
 ZEPHYR_SDK ?= $(HOME)/zephyr-sdk-1.0.1
 WEST ?= $(HOME)/zephyr-venv/bin/west
-fw-test: synth_implant
+fw-test: $(BUILD)/implant.bin
 	@mkdir -p $(OUT)
 	gcc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -Ifw/core -o $(OUT)/fw_test \
 	  fw/tests/test_main.c fw/core/ice40_cfg.c fw/core/relay.c fw/core/status.c
@@ -105,11 +106,17 @@ fw-test: synth_implant
 	  ok=d['battery_mv']==3871 and d['uplink_bytes']==123456789 and d['flags']==['charging','fpga-ok','always-on']; \
 	  print('RESULT:', 'PASS - host status decoder matches the firmware' if ok else 'FAIL', d); sys.exit(not ok)"
 
-fw: synth_implant
+fw: $(BUILD)/implant.bin
 	PATH=$(dir $(WEST)):$$PATH ZEPHYR_BASE=$(ZEPHYR_WS)/zephyr ZEPHYR_SDK_INSTALL_DIR=$(ZEPHYR_SDK) \
 	  ZEPHYR_TOOLCHAIN_VARIANT=zephyr $(WEST) build -p auto -b nrf52dk/nrf52832 -d $(OUT)/fw fw/app \
 	  -- -DBITSTREAM=$(CURDIR)/$(BUILD)/implant.bin
 	@echo "firmware: $(OUT)/fw/zephyr/zephyr.hex"
+
+# Python environment for the BLE host tools (bleak), on top of the system packages
+venv: .venv/bin/activate
+.venv/bin/activate:
+	python3 -m venv --system-site-packages .venv
+	.venv/bin/pip install -q bleak
 
 # implant PCB: schematic + board from hardware/implant/design.py, then ERC and DRC
 pcb:

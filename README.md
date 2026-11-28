@@ -98,6 +98,9 @@ make lint      # Verilator lint of the whole design
 make sort      # learn sorting centroids, load them over the downlink, check the sorted stream
 make fw-test   # firmware core tests on the host
 make fw        # nRF52832 firmware (needs the Zephyr setup in fw/README.md)
+make venv      # Python environment with bleak for the Bluetooth host tools
+.venv/bin/python host/ble_link.py --scan                          # look for the implant
+.venv/bin/python host/receiver.py --ble --decoder out/decoder.npz  # live decoding over Bluetooth
 make zcheck    # electrode impedance sweep through the full chip with an RHD model on SPI
 make check32   # the core at 32 channels (4 x 8 array) against the model
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin

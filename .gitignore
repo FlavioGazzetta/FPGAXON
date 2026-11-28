@@ -11,3 +11,4 @@ formal/*_bmc/
 formal/cobs/
 formal/fifo/
 formal/cmd/
+.venv/

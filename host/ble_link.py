@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """BLE link to the implant (firmware in fw/app): uplink stream, downlink commands,
-firmware control and status. Needs `pip install bleak`.
+firmware control and status. Needs bleak: `make venv`, then run with .venv/bin/python.
 
-    python3 host/ble_link.py --scan                 list nearby implants
-    python3 host/ble_link.py --status               connect, print status once a second
-    python3 host/ble_link.py --always-on 1          keep recording without a host connected
-    python3 host/ble_link.py --reconfigure          reload the FPGA
-    python3 host/receiver.py --ble --decoder out/decoder.npz   live decoding over BLE
+    .venv/bin/python host/ble_link.py --scan                 list nearby implants
+    .venv/bin/python host/ble_link.py --status               connect, print status once a second
+    .venv/bin/python host/ble_link.py --always-on 1          keep recording without a host connected
+    .venv/bin/python host/ble_link.py --reconfigure          reload the FPGA
+    .venv/bin/python host/receiver.py --ble --decoder out/decoder.npz   live decoding over BLE
 
 Pairing: the first connection asks the OS to pair; the implant shows the passkey on
 its debug log (RTT) and you type it in. After that the bond is kept on both sides.
@@ -40,7 +40,7 @@ def _bleak():
     try:
         import bleak
     except ImportError:
-        raise SystemExit("BLE needs bleak: pip install bleak")
+        raise SystemExit("BLE needs bleak: run make venv, then use .venv/bin/python")
     return bleak
 
 
@@ -126,9 +126,12 @@ def main():
         bleak = _bleak()
 
         async def scan():
-            for d, ad in (await bleak.BleakScanner.discover(timeout=6, return_adv=True)).values():
-                if (ad.local_name or "") == args.name or SVC in (ad.service_uuids or []):
-                    print(f"{d.address}  {ad.local_name}  RSSI {ad.rssi} dBm")
+            found = [(d, ad) for d, ad in (await bleak.BleakScanner.discover(timeout=6, return_adv=True)).values()
+                     if (ad.local_name or "") == args.name or SVC in (ad.service_uuids or [])]
+            for d, ad in found:
+                print(f"{d.address}  {ad.local_name}  RSSI {ad.rssi} dBm")
+            if not found:
+                print(f"no implant named {args.name} advertising nearby")
         asyncio.run(scan())
         return
     link = Link(args.name, on_status=(lambda s: print(s, flush=True)) if args.status else None)
