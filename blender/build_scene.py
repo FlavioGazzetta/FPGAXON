@@ -12,9 +12,10 @@ Builds:
   * head      - adult head to ANSUR II proportions (lofted, no face features),
                 scalp 5.5 mm; skull vault 6.5 mm, 4 mm above the cortex, cut
                 along the cranial base, with a craniotomy at the implant site.
-  * implant   - titanium housing (23 mm x 5 mm) seated in the craniotomy,
-                cutaway to show battery, PCB, SoC/FPGA, AFE, PMIC, radio,
-                charging coil and ceramic RF window; feedthrough + lead.
+  * implant   - titanium housing (23 mm x 7 mm) seated in the craniotomy,
+                cutaway to show the cell, the routed board from KiCad
+                (out/pcb3d/implant.glb), charging coil and ceramic RF window;
+                feedthrough + lead.
   * array     - 4x4 penetrating electrodes (400 um pitch, 1.5 mm) on the
                 precentral gyrus (left M1), tips in layer 5.
   * tissue    - the simulated neurons at their true positions under the
@@ -750,19 +751,89 @@ def dura_patch(brain_objs, coll, mat, P, n, r_out=12.4, r_in=3.0):
 # ----------------------------------------------------------------------------
 # Housing internals in the implant's local frame: z along the cortical normal,
 # z = 0 at the bottom of the can. Each part carries a 'layer' used by the exploded view.
-CAN_R, CAN_H, WALL = 11.5, 4.4, 0.6
-PCB_Z = 2.4          # PCB centre
-PCB_TOP = PCB_Z + 0.3
-CHIPS = [  # name, label, (sx, sy, sz), (x, y), material key
-    ("FPGA_iCE40UP5K", "iCE40\nUP5K", (7.0, 7.0, 0.9), (-3.4, 3.7), "chip"),
-    ("AFE_16ch", "AFE\n16ch", (6.0, 6.0, 0.9), (4.6, -3.6), "chip"),
-    ("BLE_SoC", "BLE", (6.0, 6.0, 0.85), (4.6, 3.6), "chip"),
-    ("PMIC_charger", "PMIC", (3.0, 3.0, 0.8), (-8.2, 2.2), "chip"),
-    ("config_flash", "FLASH", (3.0, 2.0, 0.55), (-3.4, 8.6), "chip"),
-    ("rectifier", "", (2.0, 2.0, 0.6), (-6.9, 6.6), "chip"),
-    ("crystal_12MHz", "", (2.0, 1.6, 0.55), (0.9, 7.9), "metal"),
-    ("chip_antenna", "", (3.2, 1.6, 1.1), (8.4, 5.2), "ceramic_w"),
-]
+# Stack from the floor up: cell, board (1.55 mm regulators on both faces of the
+# 0.8 mm board), ferrite and coil, then the lid on top of the can at CAN_H.
+CAN_R, CAN_H, WALL = 11.5, 6.8, 0.6
+PCB_Z = 4.15         # board mid-plane
+COIL_Z = CAN_H - 0.35
+SEAT = 9.9 - CAN_H   # can bottom above the cortex point, so the flange rests on the bone
+
+# the routed board as KiCad exports it (hardware/implant/export_3d.py, make pcb3d)
+PCB_GLB = os.path.join(os.path.dirname(HERE), "out", "pcb3d", "implant.glb")
+PCB_D = 21.5                     # board diameter, hardware/implant/design.py BOARD_D
+PCB_TURN = math.radians(107)     # turns the lead pads (J1) over the feedthrough
+CHIP_MARKS = {"U1": "RHD2132", "U2": "iCE40\nUP5K", "U3": "nRF\n52832"}
+
+
+def import_pcb(coll, mats, z, flip=True, prefix=""):
+    """Board, copper, mask and every part's 3D model, in mm, centred, mid-plane at z.
+    flip puts the bottom side (radio, antenna) on top, facing the ceramic lid.
+    Returns [(obj, ref)], ref None for the board layers."""
+    if not os.path.exists(PCB_GLB):
+        raise SystemExit(f"{PCB_GLB} is missing: run make pcb3d")
+    before = set(bpy.data.objects)
+    mats_before = set(bpy.data.materials)
+    bpy.ops.import_scene.gltf(filepath=PCB_GLB)
+    new = [o for o in bpy.data.objects if o not in before]
+    meshes = [o for o in new if o.type == "MESH"]
+    bpy.context.view_layer.update()
+
+    def box(o):
+        c = [o.matrix_world @ Vector(v) for v in o.bound_box]
+        return [min(p[i] for p in c) for i in range(3)], [max(p[i] for p in c) for i in range(3)]
+
+    # the importer converts to scene units itself, so scale by the known board diameter
+    width = {o: box(o)[1][0] - box(o)[0][0] for o in meshes}
+    layers = [o for o in meshes if width[o] > 0.7 * max(width.values())]
+    lo = [min(box(o)[0][i] for o in layers) for i in range(3)]
+    hi = [max(box(o)[1][i] for o in layers) for i in range(3)]
+    centre = Vector([(a + b) / 2 for a, b in zip(lo, hi)])
+    T = (Matrix.Translation((0, 0, z)) @ Matrix.Rotation(PCB_TURN if flip else -PCB_TURN, 4, "Z")
+         @ Matrix.Rotation(math.pi if flip else 0.0, 4, "X") @ Matrix.Scale(PCB_D / (hi[0] - lo[0]), 4)
+         @ Matrix.Translation(-centre))
+    out = []
+    for o in meshes:
+        ref = None if o in layers else (o.parent.name.split(".")[0] if o.parent else None)
+        o.data.transform(T @ o.matrix_world)
+        o.parent = None
+        o.matrix_world = Matrix.Identity(4)
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        link(o, coll)
+        o.name = prefix + (f"pcb_{ref}" if ref else "pcb_layer")
+        out.append((o, ref))
+    for o in new:
+        if o.type != "MESH":
+            bpy.data.objects.remove(o)
+    bpy.context.view_layer.update()      # refresh the bounding boxes after the transforms
+    # KiCad exports every model material as rough metal: plastics become dielectric
+    for m in set(bpy.data.materials) - mats_before:
+        b = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if m.node_tree else None
+        if b is None:
+            continue
+        col = b.inputs["Base Color"].default_value
+        lum = 0.3 * col[0] + 0.6 * col[1] + 0.1 * col[2]
+        if b.inputs["Metallic"].default_value > 0.5:
+            metal = lum > 0.3
+            b.inputs["Metallic"].default_value = 1.0 if metal else 0.0
+            b.inputs["Roughness"].default_value = 0.3 if metal else 0.65
+        else:
+            b.inputs["Roughness"].default_value = 0.35
+    # part numbers on the big packages, on the face away from the board
+    for o, ref in list(out):
+        if ref not in CHIP_MARKS:
+            continue
+        a, b = box(o)
+        up = (a[2] + b[2]) / 2 > z
+        cu = bpy.data.curves.new(f"{ref}_mark", "FONT")
+        cu.body, cu.size, cu.align_x, cu.align_y = CHIP_MARKS[ref], (b[0] - a[0]) * 0.16, "CENTER", "CENTER"
+        cu.materials.append(mats["marking"])
+        t = bpy.data.objects.new(prefix + f"pcb_{ref}_marking", cu)
+        link(t, coll)
+        t.location = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (b[2] + 0.01) if up else (a[2] - 0.01))
+        t.rotation_euler = (0.0 if up else math.pi, 0.0, PCB_TURN if flip else -PCB_TURN)
+        out.append((t, ref))
+    return out
 
 
 def implant_parts(coll, mats, skip_quadrant=None, prefix=""):
@@ -803,49 +874,14 @@ def implant_parts(coll, mats, skip_quadrant=None, prefix=""):
     for k, x in enumerate((-2.0, 2.0)):
         add(primitive("box", coll, f"battery_tab_{k}", mats["nickel"], size=(1.2, 9.6, 0.08), loc=(x, 4.6, 2.03)), 2)
 
-    # PCB (FR4, green solder mask) with ENIG pads and components
-    add(primitive("cyl", coll, "pcb", mats["pcb"], r=10.6, h=0.6, loc=(0, 0, PCB_Z), seg=128), 3)
-    rects = []
-    for name, lab, (sx, sy, sz), (x, y), mk in CHIPS:
-        rects.append((x, y, sx / 2 + 0.6, sy / 2 + 0.6))
-        if not keep(x, y):
-            continue
-        add(primitive("box", coll, name, mats[mk], size=(sx, sy, sz), loc=(x, y, PCB_TOP + sz / 2)), 3)
-        if mk == "chip":   # exposed pads / leads around QFN packages
-            add(primitive("box", coll, name + "_pads", mats["gold"], size=(sx + 0.5, sy + 0.5, 0.05),
-                          loc=(x, y, PCB_TOP + 0.025)), 3)
-            add(primitive("sphere", coll, name + "_pin1", mats["label"], r=0.18, sub=1,
-                          loc=(x - sx / 2 + 0.6, y + sy / 2 - 0.6, PCB_TOP + sz)), 3)
-        if lab:
-            cu = bpy.data.curves.new(name + "_mark", "FONT")
-            cu.body, cu.size, cu.align_x, cu.align_y = lab, min(sx, sy) * 0.22, "CENTER", "CENTER"
-            o = bpy.data.objects.new(name + "_marking", cu)
-            link(o, coll)
-            o.location = (x, y, PCB_TOP + sz + 0.01)
-            cu.materials.append(mats["marking"])
-            add(o, 3)
-    # 0402 passives scattered where there is room
-    rnd = __import__("random").Random(7)
-    placed = 0
-    for _ in range(4000):
-        if placed >= 46:
-            break
-        x, y = rnd.uniform(-9.5, 9.5), rnd.uniform(-9.5, 9.5)
-        if x * x + y * y > 9.3 ** 2 or not keep(x, y):
-            continue
-        if any(abs(x - cx) < hx + 0.5 and abs(y - cy) < hy + 0.5 for cx, cy, hx, hy in rects):
-            continue
-        rot = rnd.random() < 0.5
-        rects.append((x, y, 0.7, 0.7))
-        cap = rnd.random() < 0.65
-        o = primitive("box", coll, f"{'C' if cap else 'R'}{placed}", mats["cap" if cap else "res"],
-                      size=(1.0, 0.5, 0.35) if not rot else (0.5, 1.0, 0.35), loc=(x, y, PCB_TOP + 0.175))
+    # the routed board, radio side up; parts in the cut-away quadrant are left out
+    for o, ref in import_pcb(coll, mats, PCB_Z):
+        if ref is not None:
+            c = sum((Vector(v) for v in o.bound_box), Vector()) / 8 if o.type == "MESH" else o.location
+            if not keep(c.x, c.y):
+                bpy.data.objects.remove(o)
+                continue
         add(o, 3)
-        for s in (-1, 1):   # solder terminations
-            add(primitive("box", coll, f"term{placed}{s}", mats["metal"],
-                          size=(0.2, 0.52, 0.37) if not rot else (0.52, 0.2, 0.37),
-                          loc=(x + (0.42 * s if not rot else 0), y + (0.42 * s if rot else 0), PCB_TOP + 0.185)), 3)
-        placed += 1
 
     # flat spiral charging coil under the lid
     cu = bpy.data.curves.new("charging_coil", "CURVE")
@@ -858,12 +894,12 @@ def implant_parts(coll, mats, skip_quadrant=None, prefix=""):
         f = i / nseg
         a = 2 * math.pi * turns * f
         r = r0 + (r1 - r0) * f
-        sp.points[i].co = (r * math.cos(a), r * math.sin(a), 4.05, 1.0)
+        sp.points[i].co = (r * math.cos(a), r * math.sin(a), COIL_Z, 1.0)
     coil = bpy.data.objects.new("charging_coil", cu)
     cu.materials.append(mats["copper"])
     link(coil, coll)
     add(coil, 4)
-    add(primitive("cyl", coll, "ferrite_sheet", mats["ferrite"], r=10.5, h=0.15, loc=(0, 0, 3.85), seg=96), 4)
+    add(primitive("cyl", coll, "ferrite_sheet", mats["ferrite"], r=10.5, h=0.15, loc=(0, 0, COIL_Z - 0.2), seg=96), 4)
 
     # ceramic (alumina) lid: RF and inductive power pass through it, titanium would block both
     add(primitive("cyl", coll, "lid_alumina", mats["ceramic_w"], r=CAN_R + 0.9, h=0.6, loc=(0, 0, CAN_H + 0.3), seg=128), 5)
@@ -874,7 +910,7 @@ def implant(P, n, coll, mats, cam_side):
     """Seated housing with a cutaway quadrant facing the implant camera."""
     root = bpy.data.objects.new("IMPLANT_FRAME", None)
     link(root, coll)
-    root.matrix_world = frame_from_normal(P + n * 5.5, n)
+    root.matrix_world = frame_from_normal(P + n * SEAT, n)
     sx, sy = (1 if cam_side.x > 0 else -1), (1 if cam_side.y > 0 else -1)
     parts = implant_parts(coll, mats, skip_quadrant=(sx, sy))
     cut = primitive("box", coll, "_cut", size=(14, 14, 14), loc=(7 * sx, 7 * sy, 2.5))
@@ -914,6 +950,8 @@ def implant(P, n, coll, mats, cam_side):
     sp_ = cu.splines.new("BEZIER")
     pts = [(6.8, 0, -0.3), (8.0, 0.5, -2.2), (11.0, 3.0, -3.4), (12.5, -1.0, -4.0), (8.5, -2.0, -4.9),
            (3.0, -0.6, -5.15), (0.9, 0, -5.2)]
+    k = (SEAT - 0.6) / 4.9        # the loop drawn for a 5.5 mm seat, fitted between the can and the array
+    pts = [(x, y, -0.3 + (z + 0.3) * k) for x, y, z in pts]
     sp_.bezier_points.add(len(pts) - 1)
     for bp, co in zip(sp_.bezier_points, pts):
         bp.co = co
@@ -935,7 +973,17 @@ def exploded_implant(coll, mats, origin, axis_gap=4.2):
     for obj, layer in parts:
         obj.parent = root
         obj.location.z += layer * axis_gap
-    return root, parts
+    # a second board beside the stack, turned over to show the front end and FPGA side
+    side = []
+    for o, ref in import_pcb(coll, mats, 0.0, flip=False, prefix="x_under_"):
+        o.parent = root
+        o.matrix_parent_inverse = Matrix.Identity(4)
+        o.location += Vector(UNDER_AT)
+        side.append(o)
+    return root, parts + [(o, 3) for o in side]
+
+
+UNDER_AT = (-6.0, 30.0, 4.0)     # exploded view: the turned-over board, relative to the stack
 
 
 def labels(coll, items, cam, size=1.3, mat=None):
@@ -1334,12 +1382,14 @@ def main(argv=None):
     cam_expl = camera("CAM_exploded", EX + Vector((-52, -66, 40)), EX + Vector((7, 0, 11.0)), lens=42,
                       up=Vector((0, 0, 1)))
     g = 4.2
-    lab = [("Ceramic lid (RF + charging window)", (16, 0, 5 * g + 4.7), (8, 0, 5 * g + 4.7)),
-           ("Charging coil + ferrite", (16, 0, 4 * g + 4.0), (10.4, 0, 4 * g + 4.05)),
-           ("PCB: iCE40 FPGA, 16-ch AFE, BLE, PMIC", (16, 0, 3 * g + 3.2), (9, 0, 3 * g + 2.7)),
+    lab = [("Ceramic lid (RF + charging window)", (16, 0, 5 * g + CAN_H + 0.3), (8, 0, 5 * g + CAN_H + 0.3)),
+           ("Charging coil + ferrite", (16, 0, 4 * g + COIL_Z), (10.4, 0, 4 * g + COIL_Z)),
+           ("Board: nRF52832 radio, antenna, power", (16, 0, 3 * g + PCB_Z + 0.6), (10.0, 0, 3 * g + PCB_Z + 0.6)),
            ("Li-ion cell", (16, 0, 2 * g + 1.3), (8.6, 0, 2 * g + 1.3)),
            ("Feedthrough (Pt pins in alumina)", (16, 0, 1 * g + 0.3), (8.4, 0, 1 * g + 0.3)),
-           ("Titanium can, 23 mm", (16, 0, 1.5), (11.6, 0, 1.5))]
+           ("Titanium can, 23 mm", (18, 0, -1.5), (11.6, 0, 1.0)),
+           ("Underside:\nRHD2132 front end\niCE40 FPGA", Vector(UNDER_AT) + Vector((-12, -10, 17)),
+            Vector(UNDER_AT) + Vector((-6, -5, 0.6)))]
     labels(c_expl, [(t, EX + Vector(a) + Vector((0, 0, 0)), EX + Vector(b)) for t, a, b in lab], cam_expl,
            size=1.25)
 

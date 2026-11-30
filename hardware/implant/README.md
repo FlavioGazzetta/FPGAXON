@@ -14,6 +14,7 @@ Rules: 0.09 mm track and space. Blind and buried vias are 0.3/0.15 mm and span o
 
 The parts list and the netlist are in [design.py](design.py), the single source for both files:
 
+- `export_3d.py` exports the routed board as a 3D model (`make pcb3d`, `out/pcb3d/implant.glb`) for the Blender scene. Five packages are missing from the distribution's 3D library, so it uses the library model with the same body for each.
 - `gen_sch.py` writes the schematic (`fpgaxon_implant.kicad_sch`, PDF in `fpgaxon_implant_schematic.pdf`), the project library (RHD2132 symbol, the charger with its exposed pad, lead / battery / pogo footprints) and the project file with the design rules.
 - `gen_route.py` routes the board with its own grid router (A* on a 0.05 mm grid with clearance by dilation).
   - It uses layer-pair vias, puts ground microvias in the pads, and rips up and reroutes failed nets.

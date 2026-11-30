@@ -14,7 +14,7 @@ define vbuild
 	$(VERILATOR) --binary -j 0 $(VFLAGS) --top-module $(1) -Mdir $(OUT)/obj_$(1) -o $(1) $(2)
 endef
 
-.PHONY: all lint sim rtl check sort formal crossday check32 synth32 synth_implant top32 zcheck pcb fw fw-test venv test spi uart cmd host top synth blender anim clean
+.PHONY: all lint sim rtl check sort formal crossday check32 synth32 synth_implant top32 zcheck pcb pcb3d fw fw-test venv test spi uart cmd host top synth blender anim clean
 
 all: lint test synth blender
 
@@ -166,11 +166,16 @@ synth32:
 	@grep -E "Max frequency|ICESTORM_LC|ICESTORM_RAM|ICESTORM_PLL" $(BUILD)/nextpnr32.log | tail -5
 	icepack $(BUILD)/fpgaxon32.asc $(BUILD)/fpgaxon32.bin
 
-blender: $(OUT)/samples.hex
+# the routed implant board as a 3D model for the Blender scene
+pcb3d: $(OUT)/pcb3d/implant.glb
+$(OUT)/pcb3d/implant.glb: hardware/implant/fpgaxon_implant.kicad_pcb hardware/implant/export_3d.py
+	$(PY) hardware/implant/export_3d.py $@
+
+blender: $(OUT)/samples.hex $(OUT)/pcb3d/implant.glb
 	$(BLENDER) -b --factory-startup -P blender/build_scene.py -- --data $(OUT)/blender_data.json --out $(OUT) $(ARGS)
 
 # array close-up animation (1 s simulated at 10x slow motion) -> docs/images/array_anim.gif
-anim: $(OUT)/samples.hex
+anim: $(OUT)/samples.hex $(OUT)/pcb3d/implant.glb
 	rm -rf $(OUT)/renders/array_anim
 	$(BLENDER) -b --factory-startup -P blender/build_scene.py -- --data $(OUT)/blender_data.json --out $(OUT) \
 	  --no-stills --render-anim --anim-res 640x360 --anim-samples 8 --anim-frames 120,359 --anim-step 2

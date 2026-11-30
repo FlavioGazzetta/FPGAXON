@@ -14,7 +14,7 @@ The recording core is written in SystemVerilog and runs on a small, low-power FP
 |---|---|
 | ![Implant](docs/images/implant.jpg) | ![Exploded](docs/images/exploded.jpg) |
 
-The implant is a 23 mm titanium can seated flush in a craniotomy. It holds a Li-ion cell, a PCB with the FPGA, 16-channel front end, BLE radio, PMIC and configuration flash, and a flat charging coil on ferrite. Its alumina lid lets the radio and charging fields through, and platinum feedthroughs pass the signals out. A polyimide lead with a service loop runs through the opened dura to a 4x4 array of 1.5 mm shanks (400 µm pitch) on the hand area of the left motor cortex, with platinum tips in layer 5.
+The implant is a 23 x 7 mm titanium can seated flush in a craniotomy. It holds a Li-ion cell, the routed implant board from [hardware/implant](hardware/implant) (RHD2132 front end and iCE40 FPGA on one face, nRF52832 radio, antenna and power on the other), and a flat charging coil on ferrite. Its alumina lid lets the radio and charging fields through, and platinum feedthroughs pass the signals out. A polyimide lead with a service loop runs through the opened dura to a 4x4 array of 1.5 mm shanks (400 µm pitch) on the hand area of the left motor cortex, with platinum tips in layer 5.
 
 ## How it works
 
@@ -41,7 +41,7 @@ The implant is a 23 mm titanium can seated flush in a craniotomy. It holds a Li-
    - electrode impedance test: on command, the chip drives a 1 kHz sine from the Intan chip's DAC through its series capacitor into each electrode in turn, and demodulates the response with an on-chip lock-in; the host turns the result into |Z| and phase and flags open or shorted leads
 4. **Implant firmware** ([fw/](fw)). Zephyr application for the nRF52832 BLE chip: it loads the FPGA's bitstream at boot, relays the packet stream to the host over Bluetooth, passes host commands back to the FPGA, and manages recording, battery and charger. Built and host-tested; not yet run on hardware.
 5. **Host** ([host/](host)). Receiver that checks and decodes the stream live from the UART (or a recording), and a Kalman filter that decodes hand velocity from the chip's output.
-6. **Implant model** ([blender/](blender)). A real head, skull and brain (modelled on an MRI scan, CC0), implant housing and electrode array at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
+6. **Implant model** ([blender/](blender)). A real head, skull and brain (modelled on an MRI scan, CC0), implant housing with the routed board exported from KiCad, and electrode array, all at real scale, with the simulated neurons animated and electrode tips lighting up when the chip detects a spike.
 
 ## Results
 
@@ -104,7 +104,7 @@ make venv      # Python environment with bleak for the Bluetooth host tools
 make zcheck    # electrode impedance sweep through the full chip with an RHD model on SPI
 make check32   # the core at 32 channels (4 x 8 array) against the model
 make synth     # synthesize, place and route for iCE40 UP5K -> syn/build/fpgaxon.bin
-make blender   # build the 3D scene and render stills -> out/renders/ (about 1.5 min)
+make blender   # build the 3D scene and render stills -> out/renders/ (about 2 min, exports the board with make pcb3d)
 ```
 
 On an iCEBreaker without a front end, `python3 host/hil.py --samples out/samples.hex --serial /dev/ttyUSB1` replays the simulated recording through the chip and checks its output bit for bit (`make top` runs the same test in simulation).
