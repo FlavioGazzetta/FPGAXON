@@ -12,3 +12,4 @@ formal/cobs/
 formal/fifo/
 formal/cmd/
 .venv/
+~*.lck
